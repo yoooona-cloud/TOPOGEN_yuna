@@ -83,3 +83,9 @@
 - Layers: CUT (red) / SCORE (blue fold lines) / PIECE_NAME (black: strip piece names + cap labels) / SEAM_LABEL (green: seam letters a-a, Ha, Nb) / SHEET (grey outlines + sheet label). Each layer can get its own laser power.
 - Laser .SVG: text split into groups ENGRAVE_NAME and ENGRAVE_SEAM (still SVG <text>).
 - Curves are PolylineCurves (smaller file). Backups: backups_claude_1126/*.before_font_1127
+
+## 11/27 22:00 Claude — seam labels on end caps
+- core/unroll_patterns.mjs computeCapSeamLabels(): every cap edge run glued to one strip piece gets "C<cap>.<n>" (cap number = C1, C2… in Module View, per module), engraved on the SAME 3D edge of the strip and of the cap. Placed at the edge middle, or 1/4 / 3/4 along it if another seam letter (e.g. N-letter) is already there.
+- Caps carry edge2D (loop edge -> 2D edge per cap piece; flat / L-fold / fan / 3-face) and seams[]. Shown in Laser .SVG (ENGRAVE_SEAM, green), Laser .3DM (SEAM_LABEL layer), Module View 2D, and the free-layout laser SVG.
+- Note found while testing: L-fold caps can be ~10% off in edge length when the opening is bent ~10 mm (the 2-plane split is projected, not exact). Flat and fan caps are exact.
+- Backup: backups_claude_1126/unroll_patterns.mjs.before_capseam_1127

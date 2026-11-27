@@ -873,6 +873,7 @@ function buildUnrolledPatterns(fdmResult, solidData, options = {}) {
         for (const st of localStrips) barCellKeys2[st.edgeIndex] = st.cellKey;
         unrolledJson.endCaps = computeEndCaps(bars, solidData, barCellKeys2);
     } catch (err) { unrolledJson.endCaps = []; }
+    try { computeCapSeamLabels(bars, solidData, unrolledJson.endCaps || [], unrolledJson.seamLabels || (unrolledJson.seamLabels = [])); } catch (err) { /* cap seams are optional */ }
     try { unrolledJson.closure = computeClosureReport(bars, solidData, unrolledJson.endCaps || []); } catch (err) { unrolledJson.closure = { error: String(err) }; }
     const audit = verifyUnrolledPatterns(unrolledJson);
     unrolledJson.hasSelfIntersection = audit.hasSelfIntersection || audit.hasBBoxOverlap;
@@ -1227,14 +1228,70 @@ function computeEndCaps(bars, solidData, barCellKeys) {
                 if (two) { const A = [], B = []; for (let k = two.i; k <= two.j; k++) A.push(pts[k]); for (let k = two.j; k <= two.i + Np; k++) B.push(pts[k % Np]);
                     for (const arr of [A, B]) for (let k = 1; k < arr.length - 1; k++) T(arr[0], arr[k], arr[k + 1]); }
                 else { const C0 = (maxOff > 0.001) ? fanC : c; for (let t = 0; t < Np; t++) T(C0, pts[t], pts[(t + 1) % Np]); } }
+            // Claude 11/27 21:55: loop edge t (loop[t] -> loop[t+1]) -> its 2D edge in the cap output (piece k, a, b), for cap seam letters
+            const edge2D = new Array(pts.length).fill(null); { const Np = pts.length;
+                if (!fan) for (let t = 0; t < Np; t++) edge2D[t] = { k: 0, a: poly2D[t], b: poly2D[(t + 1) % Np] };
+                else if (two) { const ol = two.piece.poly2D; for (let t = 0; t < Np; t++) { const m = (t - two.i + Np) % Np; edge2D[t] = { k: 0, a: ol[m], b: ol[(m + 1) % Np] }; } }
+                else { const off = three ? three.split[0] : 0, per = Math.ceil(Np / pieces2.length);
+                    pieces2.forEach((pc, k) => { const s0 = k * per, s1 = Math.min(Np, s0 + per);
+                        for (let i = s0; i < s1; i++) edge2D[(i + off) % Np] = { k, a: pc.poly2D[1 + i - s0], b: pc.poly2D[2 + i - s0] }; }); } }
             const cnt = {}; tags.forEach(t => cnt[t] = (cnt[t] || 0) + 1);
             const tag = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
             const bList = [...loopBars].sort((x, y) => x - y); const tagList = Object.keys(cnt).join('/');
             caps.push({ barEdge: bList[0], bars: bList, cellKey: myCell, tag, label: `CAP ${myCell ? myCell + '-' : ''}B${bList.join('+B')} ${tagList}`,
-                closed: true, nonPlanarMM: Math.round(maxOff * 10000) / 10, poly2D, fan, fanPieces: pieces2, capKind, loopV: loop.slice(), tris3D, loop3D: pts });
+                closed: true, nonPlanarMM: Math.round(maxOff * 10000) / 10, poly2D, fan, fanPieces: pieces2, capKind, loopV: loop.slice(), tris3D, loop3D: pts, edge2D, seams: [] });
         }
     }
     return caps;
+}
+
+// ============================================================
+//  CAP SEAM LABELS (Claude 11/27 21:55): every run of cap edges that is glued to one strip piece gets a
+//  label "C<cap>.<n>" (cap number = C1, C2... as in Module View, per module) printed on the SAME 3D edge on
+//  both the strip and the cap -> shows which strip end each cap edge goes on, and where to line them up. Strip side -> seamLabels (kind 'C'), cap side -> cap.seams.
+// ============================================================
+function computeCapSeamLabels(bars, solidData, caps, seamLabels) {
+    if (!solidData || !solidData.quads || !caps.length) return;
+    const quads3 = solidData.quads;
+    const ek = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
+    const occ = new Map(); // 3D edge -> its (single) occurrence on an exported strip piece
+    bars.forEach((bar, bi) => (bar.pieces || []).forEach((p, pi) => {
+        const [r0, r1] = p.quadRange || [0, 0]; const q3list = p.quadIndices3D || [];
+        if (q3list.length !== (r1 - r0)) return;
+        for (let qi = r0; qi < r1; qi++) { const q = quads3[q3list[qi - r0]], q2 = bar.quads2D[qi]; if (!q || !q2) continue;
+            for (let k = 0; k < 4; k++) { const key = ek(q[k], q[(k + 1) % 4]); if (!occ.has(key)) occ.set(key, { bi, pi, va: q[k], a: q2[k], b: q2[(k + 1) % 4], q2 }); } }
+    }));
+    const inward = (a, b, ctr, maxOff, f = 0.5) => { const mx = a[0] + (b[0] - a[0]) * f, my = a[1] + (b[1] - a[1]) * f;
+        const dx = ctr[0] - mx, dy = ctr[1] - my, dl = Math.max(1e-6, Math.hypot(dx, dy)); const off = Math.min(maxOff, dl * 0.45);
+        return [mx + dx / dl * off, my + dy / dl * off]; };
+    const capNoInCell = new Map();
+    for (const cap of caps) {
+        const ck = cap.cellKey || 'all'; const capNo = (capNoInCell.get(ck) || 0) + 1; capNoInCell.set(ck, capNo); let n = 0;
+        const L = cap.loopV || [], N = L.length; if (N < 3 || !cap.edge2D) continue;
+        const pieceOf = L.map((v, t) => { const o = occ.get(ek(v, L[(t + 1) % N])); return o ? `${o.bi}:${o.pi}` : null; });
+        let start = pieceOf.findIndex((p, t) => p !== pieceOf[(t - 1 + N) % N]); if (start < 0) start = 0;
+        const runs = []; for (let s = 0; s < N; s++) { const t = (start + s) % N;
+            if (!runs.length || pieceOf[t] !== runs[runs.length - 1].id) runs.push({ id: pieceOf[t], ts: [] }); runs[runs.length - 1].ts.push(t); }
+        if (runs.length > 1 && runs[0].id === runs[runs.length - 1].id) { const last = runs.pop(); runs[0].ts = last.ts.concat(runs[0].ts); }
+        for (const run of runs) {
+            if (!run.id) continue;
+            // pick the edge nearest the run middle (mid, then 1/4 or 3/4 along it) whose strip-side spot is free
+            // (no other seam letter within 6 mm, e.g. the N-letter of the same edge); same spot on the cap edge
+            const mid = (run.ts.length - 1) / 2, order = run.ts.map((t, j) => [t, Math.abs(j - mid)]).sort((x, y) => x[1] - y[1]).map(x => x[0]);
+            let chosen = null;
+            search: for (const f of [0.5, 0.25, 0.75]) for (const t of order) { const o = occ.get(ek(L[t], L[(t + 1) % N])), e2 = cap.edge2D[t]; if (!o || !e2) continue;
+                const qc = [(o.q2[0][0] + o.q2[1][0] + o.q2[2][0] + o.q2[3][0]) / 4, (o.q2[0][1] + o.q2[1][1] + o.q2[2][1] + o.q2[3][1]) / 4];
+                const sp = inward(o.a, o.b, qc, 0.006, o.va === L[t] ? f : 1 - f), sheet = bars[o.bi].sheetIndex;
+                const busy = seamLabels.some(sl => sl.sheetIndex === sheet && Math.hypot(sl.x - sp[0], sl.y - sp[1]) < 0.006);
+                if (!chosen || !busy) chosen = { t, o, e2, sp, sheet, f }; if (!busy) break search; }
+            if (!chosen) continue;
+            const text = `C${capNo}.${++n}`;
+            seamLabels.push({ sheetIndex: chosen.sheet, x: chosen.sp[0], y: chosen.sp[1], text, kind: 'C', cellKey: bars[chosen.o.bi].cellKey });
+            const pc = cap.fan && cap.fanPieces ? cap.fanPieces[chosen.e2.k] : { poly2D: cap.poly2D };
+            const ring = pc.poly2D; let cx = 0, cy = 0; ring.forEach(p => { cx += p[0]; cy += p[1]; });
+            cap.seams.push({ k: chosen.e2.k, p: inward(chosen.e2.a, chosen.e2.b, [cx / ring.length, cy / ring.length], 0.004, chosen.f), text });
+        }
+    }
 }
 
 // ============================================================
@@ -1379,7 +1436,7 @@ function buildUnrolledPatternsSVG(unrolledJson, options = {}) {
         lines.push(`  </g>`);
     }
 
-    const seamCol = { side: '#FACC15', H: '#FB923C', 'H?': '#FB923C', N: '#F472B6' };
+    const seamCol = { side: '#FACC15', H: '#FB923C', 'H?': '#FB923C', N: '#F472B6', C: '#22D3EE' };
     for (const sl of (unrolledJson.seamLabels || [])) {
         lines.push(`  <text class="seam-label" x="${sx(sl.x)}" y="${sy(sl.y)}" text-anchor="middle" dominant-baseline="middle" fill="${seamCol[sl.kind] || '#FACC15'}" font-family="Consolas, monospace" font-size="5" font-weight="700">${sl.text}</text>`);
     }
@@ -1579,13 +1636,14 @@ function buildPackedLaserSVG(unrolledJson, options, minFoldDeg, showLabels) {
     // caps
     const caps = options.caps === false ? [] : (unrolledJson.endCaps || []);
     for (const cap of caps) {
-        const parts = (cap.fan && cap.fanPieces) ? cap.fanPieces.map((fp, k) => ({ poly: fp.poly2D, folds: fp.folds2D,
+        const parts = (cap.fan && cap.fanPieces) ? cap.fanPieces.map((fp, k) => ({ k, poly: fp.poly2D, folds: fp.folds2D,
             label: cap.capKind === 'L' ? `${cap.label} L-fold` : cap.capKind === 'P' ? `${cap.label} 3-face` : `${cap.label}${cap.fanPieces.length > 1 ? ` ${k + 1}/${cap.fanPieces.length}` : ''} bent${cap.nonPlanarMM}mm` }))
-            : [{ poly: cap.poly2D, folds: [], label: cap.label }];
+            : [{ k: 0, poly: cap.poly2D, folds: [], label: cap.label }];
         for (const pt of parts) {
             const it = { cell: cap.cellKey || 'all', name: pt.label, cut: [], score: [], polys: [pt.poly.map(P)], texts: [], pts: pt.poly.map(P) };
             for (const f of (pt.folds || [])) { if (f.deg < minFoldDeg) { skipped++; continue; } it.score.push([P(f.a), P(f.b)]); }
-            if (showLabels) { let ax = 0, ay = 0; it.pts.forEach(p => { ax += p[0]; ay += p[1]; }); it.texts.push({ p: [ax / it.pts.length, ay / it.pts.length], s: pt.label, size: 3, kind: 'name' }); }
+            if (showLabels) { let ax = 0, ay = 0; it.pts.forEach(p => { ax += p[0]; ay += p[1]; }); it.texts.push({ p: [ax / it.pts.length, ay / it.pts.length], s: pt.label, size: 3, kind: 'name' });
+                for (const sm of (cap.seams || [])) if (sm.k === pt.k) it.texts.push({ p: P(sm.p), s: sm.text, size: 3.5, kind: 'seam' }); }
             items.push(it);
         }
     }
@@ -1655,9 +1713,9 @@ function buildUnrolledPatternsLaserSVG(unrolledJson, options = {}) {
     { let cx = 0.005, cy = maxY + 0.02, rowH = 0; const rowW = Math.max(maxX, 0.3);
       const capItems = [];
       for (const cap of caps) {
-        if (cap.fan && cap.fanPieces) cap.fanPieces.forEach((fp, k) => capItems.push({ cap, poly: fp.poly2D, folds: fp.folds2D,
+        if (cap.fan && cap.fanPieces) cap.fanPieces.forEach((fp, k) => capItems.push({ cap, k, poly: fp.poly2D, folds: fp.folds2D,
             label: cap.capKind === 'L' ? `${cap.label} L-fold` : cap.capKind === 'P' ? `${cap.label} 3-face (fold to a point)` : `${cap.label}${cap.fanPieces.length > 1 ? ` ${k + 1}/${cap.fanPieces.length}` : ''} bent${cap.nonPlanarMM}mm` }));
-        else capItems.push({ cap, poly: cap.poly2D, folds: [], label: cap.label });
+        else capItems.push({ cap, k: 0, poly: cap.poly2D, folds: [], label: cap.label });
       }
       for (const it of capItems) { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         it.poly.forEach(p => { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); });
@@ -1667,7 +1725,8 @@ function buildUnrolledPatternsLaserSVG(unrolledJson, options = {}) {
         let lc = [cx + w / 2, cy + h / 2];
         if (it.folds.length || it.cap.fan) { const q = it.poly.slice(1); let ax = 0, ay = 0; q.forEach(p => { ax += p[0]; ay += p[1]; });
             lc = mv([ax / q.length * 0.55, ay / q.length * 0.55]); }
-        capPlaced.push({ cap: it.cap, label: it.label, pts: it.poly.map(mv), folds: it.folds.map(f => ({ a: mv(f.a), b: mv(f.b), deg: f.deg })), c: lc });
+        capPlaced.push({ cap: it.cap, label: it.label, pts: it.poly.map(mv), folds: it.folds.map(f => ({ a: mv(f.a), b: mv(f.b), deg: f.deg })), c: lc,
+            seams: (it.cap.seams || []).filter(sm => sm.k === it.k).map(sm => ({ p: mv(sm.p), text: sm.text })) });
         cx += w + 0.008; rowH = Math.max(rowH, h); if (cx > maxX) maxX = cx; }
       if (caps.length) maxY = cy + rowH + 0.005; }
     const W = Math.ceil(maxX * scaleMM + padMM), H = Math.ceil(maxY * scaleMM + padMM);
@@ -1705,6 +1764,7 @@ function buildUnrolledPatternsLaserSVG(unrolledJson, options = {}) {
         }
         if (showLabels) {
             text.push(`    <text x="${sx(cp.c[0])}" y="${sy(cp.c[1])}" font-size="3" text-anchor="middle" dominant-baseline="middle">${cp.label || cp.cap.label}</text>`);
+            for (const sm of (cp.seams || [])) text.push(`    <text x="${sx(sm.p[0])}" y="${sy(sm.p[1])}" font-size="3.5" text-anchor="middle" dominant-baseline="middle">${sm.text}</text>`);
         }
     }
     if (showLabels) for (const sl of (unrolledJson.seamLabels || [])) {
