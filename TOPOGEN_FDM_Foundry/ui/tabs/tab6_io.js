@@ -249,17 +249,31 @@ export function exportUnrolledSVGFromUI() {
     if ((!appState.lastSolidData || appState.lastSolidData.vertices.length === 0) && actions.solidifyActiveGraph) actions.solidifyActiveGraph();
     if (!activeG || !appState.lastSolidData) return false;
     const stamp = Date.now();
-    const baseName = `TopoGen_FDM_${appState.currentTilePreset}_${stamp}`;
+    const cellSuffix = (appState.unrollSelectedCells && appState.unrollSelectedCells !== 'all' && (Array.isArray(appState.unrollSelectedCells) ? appState.unrollSelectedCells.length > 0 : true))
+        ? `_cells_${Array.isArray(appState.unrollSelectedCells) ? appState.unrollSelectedCells.join('-') : appState.unrollSelectedCells}`
+        : (appState.unrollGroupByCell ? '_by_cell' : '');
+    const baseName = `TopoGen_FDM_${appState.currentTilePreset}${cellSuffix}_${stamp}`;
     const { unrolledJson, patternsSvg } = CORE.buildUnrolledPatterns(activeG, appState.lastSolidData, {
         name: baseName,
         outerRadiusM: appState.tubeState.radius,
         nSides: appState.tubeState.nSides,
-        longitudinalSubdivLevels: appState.tubeState.longitudinalSubdivLevels
+        longitudinalSubdivLevels: appState.tubeState.longitudinalSubdivLevels,
+        groupByCell: appState.unrollGroupByCell,
+        selectedCells: appState.unrollSelectedCells,
+        voxelSize: appState.VOXEL_SIZE,
+        gridOrigin: appState.GRID_ORIGIN
     });
     downloadBlob(new Blob([patternsSvg], { type: 'image/svg+xml' }), `${baseName}.patterns.svg`);
     setTimeout(() => {
         downloadBlob(new Blob([JSON.stringify(unrolledJson, null, 2)], { type: 'application/json' }), `${baseName}.unrolled.json`);
     }, 120);
+    try {
+        const minEl = document.getElementById('num-laser-min-fold');
+        const lblEl = document.getElementById('chk-laser-labels');
+        const minFoldDeg = minEl ? parseFloat(minEl.value) : 5;
+        const laserSvg = CORE.buildUnrolledPatternsLaserSVG(unrolledJson, { minFoldDeg: Number.isFinite(minFoldDeg) ? minFoldDeg : 5, labels: lblEl ? lblEl.checked : true });
+        setTimeout(() => downloadBlob(new Blob([laserSvg], { type: 'image/svg+xml' }), `${baseName}.laser.svg`), 260);
+    } catch (err) { console.warn('laser svg failed', err); }
     return true;
 }
 
@@ -632,6 +646,7 @@ export function exportWeldedGraphJSON(stamp = Date.now()) {
 
 export function initTab6Io() {
     actions.clearUserImportedMeshes = clearUserImportedMeshes;
+    actions.exportUnrolledSVGFromUI = exportUnrolledSVGFromUI;
 
     const bind = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
     bind('btn-export-quad-obj', () => exportQuadOBJFromUI());

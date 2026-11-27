@@ -501,6 +501,14 @@ export function initDisplayHud() {
             refreshOutliner();
         });
     }
+    const chkPieceLabels = $('chk-piece-labels');
+    if (chkPieceLabels) {
+        chkPieceLabels.checked = !!appState.showPieceLabels;
+        chkPieceLabels.addEventListener('change', (e) => {
+            appState.showPieceLabels = !!e.target.checked;
+            if (!appState.showPieceLabels) appState.hoveredPieceLabel = null;
+        });
+    }
 
     // Goldilocks mode button, 6-Tab switcher & Compact 3-button card
     const btnGoldilocksMode = $('btn-goldilocks-mode');

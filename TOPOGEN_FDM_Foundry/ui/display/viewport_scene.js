@@ -42,6 +42,7 @@ export const viewport = {
     fdmGroup: null,
     tubeGroup: null,
     unroll3DGroup: null,
+    cellHighlightGroup: null,
     elasticaGroup: null,
     elasticaUnroll3DGroup: null,
     feaGroup: null,
@@ -809,6 +810,58 @@ export function drawOverlay() {
             );
         }
     }
+
+    // 3D Unroll Piece Labels ("i,j,k-B#-s") & Selected Cell Box Labels ("i,j,k")
+    const draw3DTagList = (items, fontStr, defaultAccent, pillH = 14) => {
+        if (!Array.isArray(items) || items.length === 0) return;
+        viewport.mainGroup.updateMatrixWorld(true);
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            if (!it || !it.pos || !it.text) continue;
+            const wp = it.pos.clone().applyMatrix4(viewport.mainGroup.matrixWorld);
+            wp.project(viewport.camera);
+            if (wp.z < -1 || wp.z > 1) continue;
+            const sx = (wp.x * 0.5 + 0.5) * w;
+            const sy = (-wp.y * 0.5 + 0.5) * h;
+            if (sx < -60 || sx > w + 60 || sy < -30 || sy > h + 30) continue;
+
+            octx.save();
+            octx.font = fontStr;
+            const tw = octx.measureText(it.text).width + 8;
+            const rx = Math.round(sx - tw * 0.5);
+            const ry = Math.round(sy - pillH * 0.5);
+            octx.fillStyle = 'rgba(7, 10, 16, 0.82)';
+            octx.fillRect(rx, ry, tw, pillH);
+            octx.lineWidth = 1;
+            octx.strokeStyle = it.color || defaultAccent;
+            octx.strokeRect(rx, ry, tw, pillH);
+            octx.fillStyle = '#f8fafc';
+            octx.textBaseline = 'middle';
+            octx.fillText(it.text, rx + 4, ry + pillH * 0.5 + 0.5);
+            octx.restore();
+        }
+    };
+
+    if (appState.showPieceLabels) {
+        const selCells = appState.unrollSelectedCells;
+        const selSet = (Array.isArray(selCells) && selCells.length > 0) ? new Set(selCells) : null;
+        if (selSet) {
+            if (viewport.tubeGroup && viewport.tubeGroup.visible) {
+                const tubeItems = (appState.unrollTubeLabels3D || []).filter(it => selSet.has(it.cellKey));
+                draw3DTagList(tubeItems, '600 9px Consolas, monospace', '#38bdf8', 13);
+            }
+            if (viewport.unroll3DGroup && viewport.unroll3DGroup.visible) {
+                const groundItems = (appState.unrollGroundLabels3D || []).filter(it => selSet.has(it.cellKey));
+                draw3DTagList(groundItems, '600 9px Consolas, monospace', '#38bdf8', 13);
+            }
+        }
+        if (appState.hoveredPieceLabel && (!selSet || !selSet.has(appState.hoveredPieceLabel.cellKey))) {
+            draw3DTagList([appState.hoveredPieceLabel], '700 9.5px Consolas, monospace', '#38bdf8', 14);
+        }
+    }
+    if (viewport.cellHighlightGroup && viewport.cellHighlightGroup.visible) {
+        draw3DTagList(appState.selectedCellBoxLabels3D, '700 10px Consolas, monospace', '#f472b6', 15);
+    }
 }
 
 export function updateCamTween(dt) {
@@ -873,6 +926,7 @@ export function initViewportScene() {
     viewport.fdmGroup         = new THREE.Group();
     viewport.tubeGroup             = new THREE.Group();
     viewport.unroll3DGroup         = new THREE.Group();
+    viewport.cellHighlightGroup    = new THREE.Group();
     viewport.elasticaGroup         = new THREE.Group();
     viewport.elasticaUnroll3DGroup = new THREE.Group();
     viewport.feaGroup              = new THREE.Group();
@@ -885,7 +939,7 @@ export function initViewportScene() {
     viewport.mainGroup.add(
         viewport.axesGroup, viewport.pointGroup, viewport.curveGroup, viewport.userMeshGroup,
         viewport.meshGroup, viewport.graphGroup, viewport.tilePreviewGroup, viewport.fdmGroup,
-        viewport.tubeGroup, viewport.unroll3DGroup, viewport.elasticaGroup, viewport.elasticaUnroll3DGroup,
+        viewport.tubeGroup, viewport.unroll3DGroup, viewport.cellHighlightGroup, viewport.elasticaGroup, viewport.elasticaUnroll3DGroup,
         viewport.feaGroup, viewport.voxelGroup,
         viewport.bboxGroup, viewport.substepGroup, viewport.sketchGroup, viewport.cvGroup
     );
@@ -963,6 +1017,66 @@ export function initViewportScene() {
     viewport.renderer.domElement.addEventListener('pointerdown', (e) => {
         if (e.button === 0) downXY = { x: e.clientX, y: e.clientY };
     });
+    viewport.renderer.domElement.addEventListener('pointerleave', () => {
+        appState.hoveredPieceLabel = null;
+    });
+    viewport.renderer.domElement.addEventListener('pointermove', (e) => {
+        if (!appState.showPieceLabels || appState.sketchMode || viewport.tControls.dragging) {
+            appState.hoveredPieceLabel = null;
+            return;
+        }
+        const targets = [];
+        if (viewport.tubeGroup && viewport.tubeGroup.visible) {
+            for (const c of viewport.tubeGroup.children) {
+                if (c.isMesh && c.userData && c.userData.isTubeSurface) targets.push(c);
+            }
+        }
+        if (viewport.unroll3DGroup && viewport.unroll3DGroup.visible) {
+            for (const c of viewport.unroll3DGroup.children) {
+                if (c.isMesh && c.userData && c.userData.unrollPiece) targets.push(c);
+            }
+        }
+        if (targets.length === 0) {
+            appState.hoveredPieceLabel = null;
+            return;
+        }
+        const rect = viewport.renderer.domElement.getBoundingClientRect();
+        mouseNdc.set(
+            ((e.clientX - rect.left) / rect.width) * 2 - 1,
+            -((e.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        pickRay.setFromCamera(mouseNdc, viewport.camera);
+        const hits = pickRay.intersectObjects(targets, false);
+        if (hits.length === 0) {
+            appState.hoveredPieceLabel = null;
+            return;
+        }
+        const hit = hits[0];
+        if (hit.object.userData && hit.object.userData.unrollPiece) {
+            const up = hit.object.userData.unrollPiece;
+            appState.hoveredPieceLabel = {
+                pos: viewport.mainGroup.worldToLocal(hit.point.clone()),
+                text: up.text,
+                color: up.color,
+                cellKey: up.cellKey
+            };
+        } else if (hit.object.userData && hit.object.userData.isTubeSurface) {
+            const quadIdx = hit.faceIndex !== undefined ? Math.floor(hit.faceIndex / 2) : -1;
+            const p = (appState.tubeQuadToPiece && quadIdx >= 0) ? appState.tubeQuadToPiece[quadIdx] : null;
+            if (p && p.label) {
+                appState.hoveredPieceLabel = {
+                    pos: viewport.mainGroup.worldToLocal(hit.point.clone()),
+                    text: p.label,
+                    color: p.colorHex,
+                    cellKey: p.cellKey || p.label.split('-B')[0]
+                };
+            } else {
+                appState.hoveredPieceLabel = null;
+            }
+        } else {
+            appState.hoveredPieceLabel = null;
+        }
+    });
     viewport.renderer.domElement.addEventListener('pointerup', (e) => {
         if (e.button !== 0 || !downXY) return;
         const moved = Math.hypot(e.clientX - downXY.x, e.clientY - downXY.y);
@@ -975,6 +1089,29 @@ export function initViewportScene() {
         );
         pickRay.setFromCamera(mouseNdc, viewport.camera);
 
+        if (appState.activeTabId === 'tab-pq' && viewport.tubeGroup.visible && actions.selectUnrollCellByClick) {
+            const tubeMeshes = viewport.tubeGroup.children.filter(c => c.isMesh && c.userData && c.userData.isTubeSurface);
+            if (tubeMeshes.length > 0) {
+                const tubeHits = pickRay.intersectObjects(tubeMeshes, false);
+                if (tubeHits.length > 0) {
+                    const hit = tubeHits[0];
+                    const quadIdx = hit.faceIndex !== undefined ? Math.floor(hit.faceIndex / 2) : -1;
+                    let cellKey = (appState.tubeQuadToCellKey && quadIdx >= 0) ? appState.tubeQuadToCellKey[quadIdx] : null;
+                    if (!cellKey && hit.point) {
+                        const localPt = viewport.mainGroup.worldToLocal(hit.point.clone());
+                        const vs = Math.max(1e-4, Number(appState.VOXEL_SIZE) || 1.0);
+                        const ox = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.x : 0;
+                        const oy = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.y : 0;
+                        const oz = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.z : 0;
+                        cellKey = `${Math.floor((localPt.x - ox) / vs)},${Math.floor((localPt.y - oy) / vs)},${Math.floor((localPt.z - oz) / vs)}`;
+                    }
+                    if (cellKey) {
+                        actions.selectUnrollCellByClick(cellKey, !!(e.ctrlKey || e.metaKey));
+                        return;
+                    }
+                }
+            }
+        }
         if ((appState.activeTabId === 'tab-fdm' || appState.activeTabId === 'tab-elastica') && viewport.fdmGroup.visible && appState.fdmNodePickMeshes.length > 0) {
             const nodeHits = pickRay.intersectObjects(appState.fdmNodePickMeshes, false);
             if (nodeHits.length > 0) {

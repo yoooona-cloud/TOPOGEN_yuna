@@ -565,16 +565,25 @@ export function extractGraphFromMesh(verts, faces) {
 }
 
 function detectTileSocketsFromGraph(vertices, tol = 0.04) {
+    // [yuna 11/26] position-aware sockets: each face is split 3x3; a face socket is the
+    // pattern of cells its leg ends land in. Centre-cell-only stays 1 (same as built-in tiles),
+    // other patterns become a string like "3+5", closed face = 0. Equal codes = can connect.
     const sockets = [0, 0, 0, 0, 0, 0];
-    for (const v of vertices) {
-        if (v[0] >=  0.5 - tol) sockets[0] = 1;
-        if (v[0] <= -0.5 + tol) sockets[1] = 1;
-        if (v[1] >=  0.5 - tol) sockets[2] = 1;
-        if (v[1] <= -0.5 + tol) sockets[3] = 1;
-        if (v[2] >=  0.5 - tol) sockets[4] = 1;
-        if (v[2] <= -0.5 + tol) sockets[5] = 1;
+    const faceDefs = [[0, 1, 1, 2], [0, -1, 1, 2], [1, 1, 0, 2], [1, -1, 0, 2], [2, 1, 0, 1], [2, -1, 0, 1]];
+    for (let d = 0; d < 6; d++) {
+        const [ax, sg, ua, va] = faceDefs[d];
+        const pts = vertices.filter(v => sg > 0 ? v[ax] >= 0.5 - tol : v[ax] <= -0.5 + tol);
+        if (!pts.length) continue;
+        const clusters = [];
+        for (const v of pts) {
+            const c = clusters.find(c => Math.hypot(c.u / c.n - v[ua], c.v / c.n - v[va]) < 0.12);
+            if (c) { c.u += v[ua]; c.v += v[va]; c.n++; } else clusters.push({ u: v[ua], v: v[va], n: 1 });
+        }
+        const cell = x => Math.max(0, Math.min(2, Math.floor((x + 0.5) * 3)));
+        const cells = [...new Set(clusters.map(c => cell(c.v / c.n) * 3 + cell(c.u / c.n)))].sort((a, b) => a - b);
+        sockets[d] = (cells.length === 1 && cells[0] === 4) ? 1 : cells.join('+');
     }
-    return sockets.some(s => s === 1) ? sockets : [1, 1, 1, 1, 1, 1];
+    return sockets.some(s => s !== 0) ? sockets : [1, 1, 1, 1, 1, 1];
 }
 
 export function parseOBJMeshes(text, fallbackName = 'OBJ_Module') {
@@ -969,7 +978,7 @@ export function initTab1Tiles() {
                                 const tile = importCurveModuleFromData(crvMod.name, crvMod.verts, crvMod.edges, {
                                     normalize: chkNormVoxel ? chkNormVoxel.checked : true
                                 });
-                                if (tile) { importedCount++; lastImportedId = tile.id; }
+                                if (tile) { importedCount++; totalEdges += tile.graph.edges.length; lastImportedTile = tile; } // [yuna 11/26] fix: was undeclared lastImportedId
                             }
                         }
                     }

@@ -1,0 +1,170 @@
+// Claude 11/27 — Module View: pick one module (voxel cell) and see its strips + end caps assembled in 3D,
+// optionally all modules exploded, plus that module's laser unroll (strips + caps) in a 2D panel.
+import * as THREE from 'three';
+import { viewport } from './viewport_scene.js';
+import { appState, actions } from '../state/workbench_state.js';
+import { selectUnrollCellByClick, readLaserSheetOptions } from '../tabs/tab4_pq_mesh.js';
+
+const CAP_COL = { flat: '#f97316', L: '#facc15', P: '#ef4444', fan: '#d946ef' };
+const CAP_NAME = { flat: 'flat', L: 'ㄱ 2-face', P: '3-face', fan: 'bent fan' };
+
+let group = null, data = null, cells = [], cur = 0, on = false, tubeWasVisible = true;
+let el = null;
+
+function cellCenter(key) {
+    const vs = Math.max(1e-4, Number(appState.VOXEL_SIZE) || 1.0);
+    const o = appState.GRID_ORIGIN || { x: 0, y: 0, z: 0 };
+    const [i, j, k] = String(key).split(',').map(Number);
+    return new THREE.Vector3(o.x + (i + 0.5) * vs, o.y + (j + 0.5) * vs, o.z + (k + 0.5) * vs);
+}
+
+function labelSprite(text, color) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = 'rgba(7,10,16,0.85)'; g.fillRect(0, 0, 128, 64);
+    g.strokeStyle = color; g.lineWidth = 6; g.strokeRect(3, 3, 122, 58);
+    g.fillStyle = '#fff'; g.font = 'bold 40px Consolas, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 64, 34);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+    const vs = Math.max(1e-4, Number(appState.VOXEL_SIZE) || 1.0);
+    sp.scale.set(vs * 0.22, vs * 0.11, 1); sp.renderOrder = 999;
+    return sp;
+}
+
+async function compute() {
+    if ((!appState.lastSolidData || !appState.lastSolidData.vertices || appState.lastSolidData.vertices.length === 0) && actions.solidifyActiveGraph) actions.solidifyActiveGraph();
+    const activeG = actions.getActiveGraphWithAnchors ? actions.getActiveGraphWithAnchors() : null;
+    if (!activeG || !appState.lastSolidData) throw new Error('Run PQ Mesh (solidify) first');
+    const UP = await import(`../../core/unroll_patterns.mjs?v=${Date.now()}`);
+    const { unrolledJson } = UP.buildUnrolledPatterns(activeG, appState.lastSolidData, {
+        name: 'module_view', outerRadiusM: appState.tubeState.radius, nSides: appState.tubeState.nSides,
+        longitudinalSubdivLevels: appState.tubeState.longitudinalSubdivLevels, selectedCells: 'all',
+        voxelSize: appState.VOXEL_SIZE, gridOrigin: appState.GRID_ORIGIN
+    });
+    const byCell = new Map();
+    for (const bar of (unrolledJson.bars || [])) { const k = bar.cellKey || 'all'; if (!byCell.has(k)) byCell.set(k, { bars: [], caps: [] }); byCell.get(k).bars.push(bar); }
+    for (const cap of (unrolledJson.endCaps || [])) { const k = cap.cellKey || 'all'; if (byCell.has(k)) byCell.get(k).caps.push(cap); }
+    data = { UP, activeG, byCell, closure: unrolledJson.closure || {} };
+    cells = [...byCell.keys()].sort((a, b) => { const A = a.split(',').map(Number), B = b.split(',').map(Number); return (A[2] - B[2]) || (A[1] - B[1]) || (A[0] - B[0]); });
+    if (cur >= cells.length) cur = 0;
+}
+
+function buildCell(key, offset, dim) {
+    const V = appState.lastSolidData.vertices, Q = appState.lastSolidData.quads;
+    const P = (i) => { const v = V[i]; return Array.isArray(v) ? new THREE.Vector3(v[0], v[1], v[2]) : new THREE.Vector3(v.x, v.y, v.z); };
+    const { bars, caps } = data.byCell.get(key);
+    const g = new THREE.Group(); g.position.copy(offset);
+    const edgePos = [];
+    for (const bar of bars) for (const p of (bar.pieces || [])) {
+        const pos = [];
+        for (const qi of (p.quadIndices3D || [])) { const q = Q[qi]; if (!q) continue;
+            const a = P(q[0]), b = P(q[1]), c = P(q[2]), d = P(q[3]);
+            pos.push(a, b, c, a, c, d);
+            for (const [u, w] of [[a, b], [b, c], [c, d], [d, a]]) edgePos.push(u, w); }
+        if (!pos.length) continue;
+        const geo = new THREE.BufferGeometry().setFromPoints(pos); geo.computeVertexNormals();
+        g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: dim ? '#9ca3af' : (p.colorHex || '#60a5fa'), transparent: true, opacity: dim ? 0.25 : 0.85, side: THREE.DoubleSide, depthWrite: !dim })));
+    }
+    if (edgePos.length) g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(edgePos), new THREE.LineBasicMaterial({ color: '#111827', transparent: true, opacity: dim ? 0.2 : 0.6 })));
+    const legend = [];
+    caps.forEach((cap, n) => {
+        const col = CAP_COL[cap.capKind] || '#f97316';
+        if (cap.tris3D && cap.tris3D.length) {
+            const pts = cap.tris3D.map(p => new THREE.Vector3(p[0], p[1], p[2]));
+            const geo = new THREE.BufferGeometry().setFromPoints(pts); geo.computeVertexNormals();
+            g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: dim ? 0.3 : 0.8, side: THREE.DoubleSide, depthWrite: !dim })));
+        }
+        if (cap.loop3D && cap.loop3D.length) {
+            const L = cap.loop3D.map(p => new THREE.Vector3(p[0], p[1], p[2])); L.push(L[0].clone());
+            g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(L), new THREE.LineBasicMaterial({ color: col })));
+            if (!dim) { const ctr = new THREE.Vector3(); cap.loop3D.forEach(p => ctr.add(new THREE.Vector3(p[0], p[1], p[2]))); ctr.multiplyScalar(1 / cap.loop3D.length);
+                const sp = labelSprite('C' + (n + 1), col); sp.position.copy(ctr); g.add(sp); }
+        }
+        legend.push({ n: n + 1, col, kind: CAP_NAME[cap.capKind] || cap.capKind, label: cap.label, bent: cap.nonPlanarMM });
+    });
+    return { g, legend };
+}
+
+function render() {
+    if (!group) return;
+    while (group.children.length) { const o = group.children.pop(); o.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material) { if (x.material.map) x.material.map.dispose(); x.material.dispose(); } }); }
+    if (!on || !data || !cells.length) { group.visible = false; return; }
+    group.visible = true;
+    const key = cells[cur];
+    const explode = Number(el('explode').value) || 0;
+    const showAll = el('all').checked;
+    const centre = new THREE.Vector3(); cells.forEach(k => centre.add(cellCenter(k))); centre.multiplyScalar(1 / cells.length);
+    let legend = [];
+    for (const k of (showAll ? cells : [key])) {
+        const off = showAll ? cellCenter(k).sub(centre).multiplyScalar(explode) : new THREE.Vector3();
+        const { g, legend: lg } = buildCell(k, off, showAll && k !== key);
+        group.add(g);
+        if (k === key) legend = lg;
+    }
+    renderLegend(key, legend);
+}
+
+function renderLegend(key, legend) {
+    const cl = data.closure && data.closure.cells ? data.closure.cells[key] : null;
+    const closed = cl ? (cl.closed ? '<span style="color:#4ade80">closed ✓</span>' : `<span style="color:#fbbf24">OPEN ${cl.openEdges}</span>`) : '';
+    el('cell').textContent = `module ${key}  (${cur + 1}/${cells.length})`;
+    el('legend').innerHTML = `${closed} · ${legend.length} caps<br>` + legend.map(c =>
+        `<span style="color:${c.col}">■ C${c.n}</span> ${c.kind}${c.bent ? ` (${c.bent}mm)` : ''} <span style="color:#9ca3af">${c.label.replace(/^CAP\s*/, '')}</span>`).join('<br>');
+}
+
+function show2D() {
+    const key = cells[cur]; if (!key) return;
+    const { unrolledJson } = data.UP.buildUnrolledPatterns(data.activeG, appState.lastSolidData, {
+        name: `module_${key}`, outerRadiusM: appState.tubeState.radius, nSides: appState.tubeState.nSides,
+        longitudinalSubdivLevels: appState.tubeState.longitudinalSubdivLevels, selectedCells: [key],
+        voxelSize: appState.VOXEL_SIZE, gridOrigin: appState.GRID_ORIGIN
+    });
+    const minEl = document.getElementById('num-laser-min-fold'); const m = minEl ? parseFloat(minEl.value) : 5;
+    const svg = data.UP.buildUnrolledPatternsLaserSVG(unrolledJson, { minFoldDeg: Number.isFinite(m) ? m : 5, labels: true, sheet: readLaserSheetOptions() });
+    let box = document.getElementById('mv-2d');
+    if (!box) {
+        box = document.createElement('div'); box.id = 'mv-2d';
+        box.style.cssText = 'position:fixed;right:12px;bottom:12px;width:min(46vw,640px);height:min(60vh,560px);background:#fff;border:2px solid #f472b6;border-radius:6px;z-index:9999;display:flex;flex-direction:column;font:11px Consolas,monospace;resize:both;overflow:hidden';
+        box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px;background:#111827;color:#f9fafb"><span id="mv-2d-title"></span><span><button id="mv-2d-zin" style="padding:0 6px">+</button> <button id="mv-2d-zout" style="padding:0 6px">−</button> <button id="mv-2d-close" style="padding:0 6px">✕</button></span></div><div id="mv-2d-body" style="flex:1;overflow:auto"></div>';
+        document.body.appendChild(box);
+        box.querySelector('#mv-2d-close').onclick = () => box.remove();
+        const zoom = f => { const s = box.querySelector('#mv-2d-body svg'); if (s) { const w = (parseFloat(s.style.width) || 100) * f; s.style.width = w + '%'; } };
+        box.querySelector('#mv-2d-zin').onclick = () => zoom(1.4);
+        box.querySelector('#mv-2d-zout').onclick = () => zoom(1 / 1.4);
+    }
+    box.querySelector('#mv-2d-title').textContent = `module ${key} · strips + caps (laser: red cut, blue fold)`;
+    const body = box.querySelector('#mv-2d-body'); body.innerHTML = svg;
+    const s = body.querySelector('svg'); if (s) { s.removeAttribute('height'); s.style.width = '100%'; s.style.height = 'auto';
+        s.querySelectorAll('line,path,polygon,polyline,rect,circle').forEach(e => { e.setAttribute('vector-effect', 'non-scaling-stroke'); e.style.strokeWidth = '1px'; }); }
+}
+
+async function refresh(status) {
+    try { await compute(); render(); if (document.getElementById('mv-2d')) show2D(); status && status(`${cells.length} modules`); }
+    catch (e) { status && status('Module view: ' + e.message); console.error(e); }
+}
+
+function select(i) {
+    if (!cells.length) return;
+    cur = (i + cells.length) % cells.length;
+    try { selectUnrollCellByClick(cells[cur]); } catch (e) { }
+    render();
+    if (document.getElementById('mv-2d')) show2D();
+}
+
+export function initModuleView() {
+    if (!viewport.mainGroup || !document.getElementById('mv-on')) { setTimeout(initModuleView, 300); return; }
+    el = id => document.getElementById('mv-' + id);
+    group = new THREE.Group(); group.visible = false; viewport.mainGroup.add(group);
+    const status = t => { el('status').textContent = t; };
+    el('on').addEventListener('change', async () => {
+        on = el('on').checked;
+        if (on) { tubeWasVisible = viewport.tubeGroup.visible; viewport.tubeGroup.visible = false; await refresh(status); select(cur); }
+        else { viewport.tubeGroup.visible = tubeWasVisible; render(); status(''); }
+    });
+    el('prev').addEventListener('click', () => select(cur - 1));
+    el('next').addEventListener('click', () => select(cur + 1));
+    el('refresh').addEventListener('click', () => refresh(status));
+    el('all').addEventListener('change', render);
+    el('explode').addEventListener('input', render);
+    el('show2d').addEventListener('click', async () => { if (!data) await refresh(status); show2D(); });
+}

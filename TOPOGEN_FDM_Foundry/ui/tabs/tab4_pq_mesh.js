@@ -19,7 +19,8 @@ import {
     $,
     $$,
     setTxt,
-    bindSlider
+    bindSlider,
+    downloadBlob
 } from '../state/workbench_state.js';
 import {
     viewport,
@@ -128,6 +129,7 @@ export function mountTab4PqMesh() {
                     <button data-tube-color="longitudinal" class="tube-color-btn cad-btn seg-on text-[9px] py-0.5">Longitudinal Strips</button>
                     <button data-tube-color="ring"         class="tube-color-btn cad-btn text-[9px] py-0.5">Ring Loops</button>
                     <button data-tube-color="heatmap"      class="tube-color-btn cad-btn text-[9px] py-0.5">Planarity Heatmap</button>
+                    <button data-tube-color="unroll_pieces" class="tube-color-btn cad-btn text-[9px] py-0.5 col-span-2">Unroll Pieces</button>
                 </div>
             </div>
 
@@ -136,6 +138,50 @@ export function mountTab4PqMesh() {
                     <span>Toggle 3D Unrolled PQ Strips</span>
                     <span id="unroll-3d-state" class="font-mono text-[9px] opacity-90">OFF</span>
                 </button>
+
+                <!-- Group unroll by cell & Cell Picker -->
+                <div class="bg-gray-950/70 border border-gray-800 rounded p-1.5 space-y-1">
+                    <div class="flex items-center justify-between">
+                        <label class="flex items-center space-x-1.5 cursor-pointer text-[9px] text-gray-200" title="Put each voxel cell's bars on their own sheet(s) labeled 'cell i,j,k'">
+                            <input type="checkbox" id="chk-unroll-group-cell" class="accent-pink-500 rounded">
+                            <span class="font-semibold text-pink-300">Group unroll by cell</span>
+                        </label>
+                        <span id="unroll-cell-count-badge" class="text-[8.5px] font-mono text-gray-400">0 cells</span>
+                    </div>
+
+                    <div class="space-y-0.5">
+                        <div class="flex items-center justify-between text-[8.5px] text-gray-400">
+                            <span>Cell Picker (Unroll .SVG export filter):</span>
+                            <div class="flex space-x-1">
+                                <button id="btn-unroll-cell-all" class="text-[8px] text-cyan-400 hover:underline">All</button>
+                                <span class="text-gray-600">·</span>
+                                <button id="btn-unroll-cell-clear" class="text-[8px] text-gray-400 hover:underline">Clear</button>
+                            </div>
+                        </div>
+                        <select id="sel-unroll-cells" multiple size="3" class="w-full bg-gray-900 border border-gray-700 rounded text-[9px] text-gray-200 font-mono px-1 py-0.5 focus:border-pink-500 focus:outline-none" title="Hold Ctrl/Cmd to select multiple cells for unroll export">
+                            <option value="all" selected>All Cells</option>
+                        </select>
+                    </div>
+
+                    <div class="flex items-center justify-between text-[8.5px] text-gray-300 pt-0.5" title="Unroll .SVG also downloads a .laser.svg: red cut, blue score, black engrave text">
+                        <label class="flex items-center space-x-1 cursor-pointer"><input type="checkbox" id="chk-laser-labels" class="accent-pink-500 rounded" checked><span>Laser: engrave labels</span></label>
+                        <label class="flex items-center space-x-1">skip folds &lt;<input type="number" id="num-laser-min-fold" value="5" min="0" max="90" step="1" class="w-9 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5 mx-0.5">°</label>
+                    </div>
+                    <div class="flex items-center flex-wrap gap-1 text-[8.5px] text-gray-300 pt-0.5" title="Laser sheet: pieces are turned flat and packed per module (Claude 11/27)">
+                        <span>Sheet</span>
+                        <select id="sel-laser-sheet" class="bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
+                            <option value="free">Free (old)</option><option value="297x210">A4 297×210</option><option value="420x297" selected>A3 420×297</option><option value="custom">Custom</option>
+                        </select>
+                        <input type="number" id="num-laser-sw" value="600" min="50" step="10" title="custom width mm" class="w-11 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">×<input type="number" id="num-laser-sh" value="400" min="50" step="10" title="custom height mm" class="w-11 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
+                        <span>margin</span><input type="number" id="num-laser-margin" value="10" min="0" step="1" class="w-8 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
+                        <span>gap</span><input type="number" id="num-laser-gap" value="5" min="0" step="1" class="w-8 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
+                    </div>
+                    <div class="flex items-center justify-between pt-0.5">
+                        <span id="unroll-cell-status" class="text-[8px] font-mono text-gray-400 truncate">All cells selected</span>
+                        <div class="flex space-x-1"><button id="btn-pq-export-laser-svg" class="cad-btn text-[8.5px] py-0.5 px-2" style="color:#f87171;border-color:#f87171" title="Laser file only: red cut, blue score, black engrave, end caps">Laser .SVG</button><button id="btn-pq-export-laser-3dm" class="cad-btn text-[8.5px] py-0.5 px-2" style="color:#fbbf24;border-color:#fbbf24" title="Same laser layout as a Rhino file (mm), layers CUT / SCORE / PIECE_NAME / SEAM_LABEL / SHEET, one group per module">Laser .3DM</button><button id="btn-pq-export-unrolled-svg" class="cad-btn text-[8.5px] py-0.5 px-2" title="Export 2D unrolled PQ strip patterns for selected cells (.svg + .unrolled.json)">Unroll .SVG</button></div>
+                    </div>
+                </div>
+
                 <div class="flex items-center justify-between text-[8.5px] font-mono text-gray-400">
                     <span id="unroll-loop-label" class="text-cyan-400 truncate">2D PQ Strip Preview (click to cycle)</span>
                 </div>
@@ -323,8 +369,77 @@ export function computeUnrolledSheetGridLayout(sheets, startX, tMinY, tMaxY, gap
     return { nCols, nRows, sheetTransforms };
 }
 
+const pieceMatCache = new Map();
+function getPieceColorMat(hexStr) {
+    if (!pieceMatCache.has(hexStr)) {
+        pieceMatCache.set(hexStr, new THREE.MeshBasicMaterial({
+            color: hexStr, transparent: true, opacity: 0.88, side: THREE.DoubleSide
+        }));
+    }
+    return pieceMatCache.get(hexStr);
+}
+
+function buildTubeCellAndPieceMap(solid) {
+    const quads = (solid && solid.quads) ? solid.quads : [];
+    const vertices = (solid && solid.vertices) ? solid.vertices : [];
+    const quadToCellKey = new Array(quads.length).fill(null);
+    const quadToPiece = new Array(quads.length).fill(null);
+    const piecesList = [];
+
+    const activeG = actions.getActiveGraphWithAnchors ? actions.getActiveGraphWithAnchors() : null;
+    if (activeG && activeG.edges && activeG.edges.length > 0 && solid && solid.barQuadGrids && solid.barQuadGrids.length > 0) {
+        const { unrolledJson } = CORE.buildUnrolledPatterns(activeG, solid, {
+            name: 'tube_pieces',
+            outerRadiusM: appState.tubeState.radius,
+            nSides: appState.tubeState.nSides,
+            longitudinalSubdivLevels: appState.tubeState.longitudinalSubdivLevels,
+            selectedCells: 'all',
+            voxelSize: appState.VOXEL_SIZE,
+            gridOrigin: appState.GRID_ORIGIN
+        });
+        const bars = (unrolledJson && unrolledJson.bars) ? unrolledJson.bars : [];
+        for (const bar of bars) {
+            const pcs = Array.isArray(bar.pieces) ? bar.pieces : [];
+            for (const p of pcs) {
+                p.cellKey = bar.cellKey;
+                piecesList.push(p);
+                const q3d = Array.isArray(p.quadIndices3D) ? p.quadIndices3D : [];
+                for (const qi of q3d) {
+                    if (qi >= 0 && qi < quads.length) {
+                        quadToPiece[qi] = p;
+                        quadToCellKey[qi] = bar.cellKey;
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback for any unmapped quads (e.g. after Catmull-Clark or Ring subdivision)
+    const vs = Math.max(1e-4, Number(appState.VOXEL_SIZE) || 1.0);
+    const ox = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.x : 0;
+    const oy = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.y : 0;
+    const oz = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.z : 0;
+    for (let qi = 0; qi < quads.length; qi++) {
+        if (!quadToCellKey[qi]) {
+            const q = quads[qi];
+            const v0 = vertices[q[0]], v1 = vertices[q[1]], v2 = vertices[q[2]], v3 = vertices[q[3]];
+            if (v0 && v1 && v2 && v3) {
+                const cx = (v0.x + v1.x + v2.x + v3.x) * 0.25;
+                const cy = (v0.y + v1.y + v2.y + v3.y) * 0.25;
+                const cz = (v0.z + v1.z + v2.z + v3.z) * 0.25;
+                quadToCellKey[qi] = `${Math.floor((cx - ox) / vs)},${Math.floor((cy - oy) / vs)},${Math.floor((cz - oz) / vs)}`;
+            }
+        }
+    }
+
+    appState.tubeQuadToCellKey = quadToCellKey;
+    appState.tubeQuadToPiece = quadToPiece;
+    return { quadToPiece, piecesList };
+}
+
 export function renderUnrolledStrips3D() {
     clearGroup(viewport.unroll3DGroup);
+    appState.unrollGroundLabels3D = [];
     const { faceLoopState, lastSolidData, tubeState, currentTilePreset, arcticOn } = appState;
     if (!faceLoopState.showUnrolled3D || !lastSolidData || !lastSolidData.vertices || lastSolidData.vertices.length === 0) {
         viewport.unroll3DGroup.visible = false;
@@ -349,7 +464,11 @@ export function renderUnrolledStrips3D() {
             longitudinalSubdivLevels: tubeState.longitudinalSubdivLevels,
             laserBedWidthM: 0.60,
             laserBedHeightM: 0.90,
-            laserSheetGapM: 0.08
+            laserSheetGapM: 0.08,
+            groupByCell: appState.unrollGroupByCell,
+            selectedCells: appState.unrollSelectedCells,
+            voxelSize: appState.VOXEL_SIZE,
+            gridOrigin: appState.GRID_ORIGIN
         });
         faceLoopState.unrolledBedLayout = { unrolledJson, startX, tMinY, tMaxY, zPlane };
         const bars = (unrolledJson && unrolledJson.bars) ? unrolledJson.bars : [];
@@ -365,28 +484,53 @@ export function renderUnrolledStrips3D() {
                 const qs = bar.quads2D || [];
                 if (qs.length === 0) continue;
                 const st = sheetTransforms[bar.sheetIndex || 0] || sheetTransforms[0];
-                const pos = [], idx = [], wire = [];
-                for (const q of qs) {
-                    const base = pos.length / 3;
-                    for (let k = 0; k < 4; k++) pos.push(q[k][0] + st.dx, q[k][1] + st.dy, zPlane);
-                    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-                    for (let k = 0; k < 4; k++) {
-                        const a = q[k], b = q[(k + 1) % 4];
-                        wire.push(a[0] + st.dx, a[1] + st.dy, zPlane + 0.001, b[0] + st.dx, b[1] + st.dy, zPlane + 0.001);
-                    }
-                }
-                const sGeo = new THREE.BufferGeometry();
-                sGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-                sGeo.setIndex(idx);
-                sGeo.computeVertexNormals();
-                const sMat = mats[bar.edgeIndex % mats.length];
-                const sMesh = new THREE.Mesh(sGeo, arcticOn ? sharedMaterials.arctic : sMat);
-                sMesh.userData.baseMaterial = sMat;
-                viewport.unroll3DGroup.add(sMesh);
+                const pieces = (Array.isArray(bar.pieces) && bar.pieces.length > 0)
+                    ? bar.pieces
+                    : [{ quadRange: [0, qs.length], colorHex: null, label: `${bar.cellKey || '0,0,0'}-B${bar.edgeIndex}-0` }];
 
-                const wGeo = new THREE.BufferGeometry();
-                wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
-                viewport.unroll3DGroup.add(new THREE.LineSegments(wGeo, sharedMaterials.tubeWire));
+                for (const p of pieces) {
+                    const [r0, r1] = p.quadRange || [0, qs.length];
+                    const pos = [], idx = [], wire = [];
+                    let cSumX = 0, cSumY = 0, cCnt = 0;
+                    for (let qi = r0; qi < r1 && qi < qs.length; qi++) {
+                        const q = qs[qi];
+                        const base = pos.length / 3;
+                        for (let k = 0; k < 4; k++) {
+                            const px = q[k][0] + st.dx, py = q[k][1] + st.dy;
+                            pos.push(px, py, zPlane);
+                            cSumX += px; cSumY += py; cCnt++;
+                        }
+                        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+                        for (let k = 0; k < 4; k++) {
+                            const a = q[k], b = q[(k + 1) % 4];
+                            wire.push(a[0] + st.dx, a[1] + st.dy, zPlane + 0.001, b[0] + st.dx, b[1] + st.dy, zPlane + 0.001);
+                        }
+                    }
+                    if (pos.length === 0) continue;
+                    const sGeo = new THREE.BufferGeometry();
+                    sGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+                    sGeo.setIndex(idx);
+                    sGeo.computeVertexNormals();
+                    const sMat = p.colorHex ? getPieceColorMat(p.colorHex) : mats[bar.edgeIndex % mats.length];
+                    const sMesh = new THREE.Mesh(sGeo, arcticOn ? sharedMaterials.arctic : sMat);
+                    sMesh.userData.baseMaterial = sMat;
+                    const labelPos = (p.label && cCnt > 0) ? new THREE.Vector3(cSumX / cCnt, cSumY / cCnt, zPlane + 0.005) : null;
+                    if (labelPos) {
+                        const lblObj = {
+                            pos: labelPos,
+                            text: p.label,
+                            color: p.colorHex || '#38bdf8',
+                            cellKey: bar.cellKey
+                        };
+                        sMesh.userData.unrollPiece = lblObj;
+                        appState.unrollGroundLabels3D.push(lblObj);
+                    }
+                    viewport.unroll3DGroup.add(sMesh);
+
+                    const wGeo = new THREE.BufferGeometry();
+                    wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
+                    viewport.unroll3DGroup.add(new THREE.LineSegments(wGeo, sharedMaterials.tubeWire));
+                }
             }
 
             const bCoords = [];
@@ -411,6 +555,7 @@ export function renderUnrolledStrips3D() {
 
 export function renderTubularMesh(solid) {
     clearGroup(viewport.tubeGroup);
+    appState.unrollTubeLabels3D = [];
     if (!solid || !solid.vertices || solid.vertices.length === 0) return;
     const { tubeState, faceLoopState, arcticOn, wireframeOn } = appState;
     const { vertices, quads, triangles } = solid;
@@ -437,6 +582,7 @@ export function renderTubularMesh(solid) {
         ptr += 9;
     };
 
+    const { quadToPiece, piecesList } = buildTubeCellAndPieceMap(solid);
     const mode = tubeState.colorMode;
     for (let qi = 0; qi < quads.length; qi++) {
         const q = quads[qi];
@@ -444,6 +590,8 @@ export function renderTubularMesh(solid) {
             const relErr = localQuadRelPlanarity(vertices, q);
             if (relErr <= 0.005) tmpC.copy(heatEmerald).lerp(heatAmber, Math.min(1, relErr / 0.005));
             else tmpC.copy(heatAmber).lerp(heatCrimson, Math.min(1, (relErr - 0.005) / 0.02));
+        } else if (mode === 'unroll_pieces' && quadToPiece[qi]) {
+            tmpC.set(quadToPiece[qi].colorHex);
         } else if ((mode === 'longitudinal' || mode === 'ring') && faceLoopState.quadToLoopId && faceLoopState.quadToLoopId[qi] >= 0) {
             const lid = faceLoopState.quadToLoopId[qi];
             const lp = faceLoopState.loops[lid];
@@ -454,6 +602,30 @@ export function renderTubularMesh(solid) {
         }
         pushTri(q[0], q[1], q[2], tmpC);
         pushTri(q[0], q[2], q[3], tmpC);
+    }
+
+    if (piecesList.length > 0) {
+        for (const p of piecesList) {
+            const q3d = Array.isArray(p.quadIndices3D) ? p.quadIndices3D : [];
+            if (q3d.length === 0) continue;
+            let sx = 0, sy = 0, sz = 0, cnt = 0;
+            for (const qi of q3d) {
+                const q = quads[qi];
+                if (!q) continue;
+                for (let k = 0; k < 4; k++) {
+                    const v = vertices[q[k]];
+                    if (v) { sx += v.x; sy += v.y; sz += v.z; cnt++; }
+                }
+            }
+            if (cnt > 0 && p.label) {
+                appState.unrollTubeLabels3D.push({
+                    pos: new THREE.Vector3(sx / cnt, sy / cnt, sz / cnt),
+                    text: p.label,
+                    color: p.colorHex,
+                    cellKey: p.cellKey || p.label.split('-B')[0]
+                });
+            }
+        }
     }
     for (let ti = 0; ti < triangles.length; ti++) {
         const t = triangles[ti];
@@ -639,6 +811,7 @@ export function solidifyActiveGraph() {
     if (appState.activeTabId !== 'tab-fea') appState.lastFEAResult = null;
     renderTubularMesh(appState.lastSolidData);
     updateSolidTubeReadout(appState.lastSolidData);
+    updateUnrollCellPickerUI();
     recomputeModelBox();
     return appState.lastSolidData;
 }
@@ -671,7 +844,11 @@ export function resetPQTubeToDefault() {
     viewport.unroll3DGroup.visible = false;
 
     syncTubeWallRadiiUI();
+    appState.unrollGroupByCell = false;
+    appState.unrollSelectedCells = 'all';
     solidifyActiveGraph({ keepCamera: true });
+    updateUnrollCellPickerUI();
+    highlightSelectedCells3D();
     applyOutlinerVisibility();
 }
 
@@ -699,6 +876,8 @@ export function resetPQMeshToGraph() {
     } else if (actions.renderHostNetworkInFdmGroup) {
         actions.renderHostNetworkInFdmGroup();
     }
+    updateUnrollCellPickerUI();
+    highlightSelectedCells3D();
     applyOutlinerVisibility();
     recomputeModelBox();
 }
@@ -717,6 +896,7 @@ function runSubdivMutation(mutatorFn) {
     if (appState.activeTabId !== 'tab-fea') appState.lastFEAResult = null;
     renderTubularMesh(appState.lastSolidData);
     updateSolidTubeReadout(appState.lastSolidData);
+    updateUnrollCellPickerUI();
     recomputeModelBox();
     return appState.lastSolidData;
 }
@@ -734,6 +914,7 @@ export function applyOnlyPQOptimizationFromUI() {
     if (appState.activeTabId !== 'tab-fea') appState.lastFEAResult = null;
     renderTubularMesh(appState.lastSolidData);
     updateSolidTubeReadout(appState.lastSolidData);
+    updateUnrollCellPickerUI();
     recomputeModelBox();
     return appState.lastSolidData;
 }
@@ -761,6 +942,155 @@ export function toggleUnroll3DFromUI(forceState = undefined) {
     return appState.faceLoopState.showUnrolled3D;
 }
 
+export function updateUnrollCellPickerUI() {
+    const selEl = $('sel-unroll-cells');
+    const badgeEl = $('unroll-cell-count-badge');
+    const statusEl = $('unroll-cell-status');
+    const chkEl = $('chk-unroll-group-cell');
+    if (chkEl) chkEl.checked = !!appState.unrollGroupByCell;
+    if (!selEl) return;
+
+    const activeG = actions.getActiveGraphWithAnchors ? actions.getActiveGraphWithAnchors() : null;
+    if (!activeG || !activeG.edges || activeG.edges.length === 0) {
+        selEl.innerHTML = '<option value="all" selected>No bars (0 cells)</option>';
+        if (badgeEl) badgeEl.textContent = '0 cells';
+        if (statusEl) statusEl.textContent = 'No bars';
+        return;
+    }
+
+    const vs = Math.max(1e-4, Number(appState.VOXEL_SIZE) || 1.0);
+    const ox = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.x : 0;
+    const oy = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.y : 0;
+    const oz = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.z : 0;
+
+    const cellMap = new Map();
+    for (let e = 0; e < activeG.edges.length; e++) {
+        const [u, v] = activeG.edges[e];
+        if (!activeG.vertices[u] || !activeG.vertices[v]) continue;
+        const pu = CORE.toArr3 ? CORE.toArr3(activeG.vertices[u]) : [activeG.vertices[u].x, activeG.vertices[u].y, activeG.vertices[u].z];
+        const pv = CORE.toArr3 ? CORE.toArr3(activeG.vertices[v]) : [activeG.vertices[v].x, activeG.vertices[v].y, activeG.vertices[v].z];
+        const mx = (pu[0] + pv[0]) * 0.5;
+        const my = (pu[1] + pv[1]) * 0.5;
+        const mz = (pu[2] + pv[2]) * 0.5;
+        const ci = Math.floor((mx - ox) / vs);
+        const cj = Math.floor((my - oy) / vs);
+        const ck = Math.floor((mz - oz) / vs);
+        const key = `${ci},${cj},${ck}`;
+        cellMap.set(key, (cellMap.get(key) || 0) + 1);
+    }
+
+    const sortedKeys = Array.from(cellMap.keys()).sort((a, b) => {
+        const [ai, aj, ak] = a.split(',').map(Number);
+        const [bi, bj, bk] = b.split(',').map(Number);
+        if (ak !== bk) return ak - bk;
+        if (aj !== bj) return aj - bj;
+        return ai - bi;
+    });
+
+    if (badgeEl) badgeEl.textContent = `${sortedKeys.length} cell${sortedKeys.length === 1 ? '' : 's'}`;
+
+    const prevSel = appState.unrollSelectedCells;
+    const isAll = prevSel === 'all' || (Array.isArray(prevSel) && prevSel.includes('all'));
+    const selSet = new Set(Array.isArray(prevSel) ? prevSel : (prevSel && prevSel !== 'all' ? [prevSel] : []));
+
+    let html = `<option value="all" ${isAll ? 'selected' : ''}>All Cells (${activeG.edges.length} bars)</option>`;
+    for (const k of sortedKeys) {
+        const isSelected = !isAll && selSet.has(k);
+        html += `<option value="${k}" ${isSelected ? 'selected' : ''}>cell ${k} (${cellMap.get(k)} bar${cellMap.get(k) === 1 ? '' : 's'})</option>`;
+    }
+    selEl.innerHTML = html;
+
+    if (statusEl) {
+        if (isAll) {
+            statusEl.textContent = `All ${sortedKeys.length} cells selected`;
+        } else if (selSet.size === 0) {
+            statusEl.textContent = 'None selected (0 bars)';
+        } else {
+            statusEl.textContent = `${selSet.size} of ${sortedKeys.length} cells selected`;
+        }
+    }
+}
+
+let cellHighlightEdgeMat = null;
+let cellHighlightFillMat = null;
+// Claude 11/27: laser sheet size from the PQ panel (null = old free layout)
+export function readLaserSheetOptions() {
+    const sel = $('sel-laser-sheet'); if (!sel || sel.value === 'free') return null;
+    const num = (id, d) => { const e = $(id); const v = e ? parseFloat(e.value) : NaN; return Number.isFinite(v) ? v : d; };
+    let w, h; if (sel.value === 'custom') { w = num('num-laser-sw', 600); h = num('num-laser-sh', 400); } else { [w, h] = sel.value.split('x').map(Number); }
+    return { w, h, margin: num('num-laser-margin', 10), gap: num('num-laser-gap', 5) };
+}
+
+export function highlightSelectedCells3D() {
+    if (!viewport.cellHighlightGroup) return;
+    clearGroup(viewport.cellHighlightGroup);
+    appState.selectedCellBoxLabels3D = [];
+
+    const sel = appState.unrollSelectedCells;
+    if (!Array.isArray(sel) || sel.length === 0) {
+        viewport.cellHighlightGroup.visible = false;
+        return;
+    }
+
+    const vs = Math.max(1e-4, Number(appState.VOXEL_SIZE) || 1.0);
+    const ox = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.x : 0;
+    const oy = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.y : 0;
+    const oz = appState.GRID_ORIGIN ? appState.GRID_ORIGIN.z : 0;
+
+    if (!cellHighlightEdgeMat) {
+        cellHighlightEdgeMat = new THREE.LineBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.95 });
+        cellHighlightEdgeMat.userData = { shared: true };
+    }
+    if (!cellHighlightFillMat) {
+        cellHighlightFillMat = new THREE.MeshBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide });
+        cellHighlightFillMat.userData = { shared: true };
+    }
+
+    const boxGeo = new THREE.BoxGeometry(vs, vs, vs);
+    const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+
+    for (const cellKey of sel) {
+        if (!cellKey || cellKey === 'all') continue;
+        const parts = String(cellKey).split(',').map(Number);
+        if (parts.length !== 3 || parts.some(n => !Number.isFinite(n))) continue;
+        const [ci, cj, ck] = parts;
+        const cx = ox + (ci + 0.5) * vs;
+        const cy = oy + (cj + 0.5) * vs;
+        const cz = oz + (ck + 0.5) * vs;
+
+        const wire = new THREE.LineSegments(edgesGeo, cellHighlightEdgeMat);
+        wire.position.set(cx, cy, cz);
+        viewport.cellHighlightGroup.add(wire);
+
+        const fill = new THREE.Mesh(boxGeo, cellHighlightFillMat);
+        fill.position.set(cx, cy, cz);
+        viewport.cellHighlightGroup.add(fill);
+
+        appState.selectedCellBoxLabels3D.push({
+            pos: new THREE.Vector3(cx, cy, oz + (ck + 1) * vs + 0.02),
+            text: cellKey,
+            color: '#f472b6'
+        });
+    }
+    viewport.cellHighlightGroup.visible = true;
+}
+
+export function selectUnrollCellByClick(cellKey, multiSelect = false) {
+    if (!cellKey) return;
+    if (multiSelect) {
+        const cur = Array.isArray(appState.unrollSelectedCells) ? [...appState.unrollSelectedCells] : [];
+        const idx = cur.indexOf(cellKey);
+        if (idx >= 0) cur.splice(idx, 1);
+        else cur.push(cellKey);
+        appState.unrollSelectedCells = cur;
+    } else {
+        appState.unrollSelectedCells = [cellKey];
+    }
+    updateUnrollCellPickerUI();
+    highlightSelectedCells3D();
+    if (appState.faceLoopState.showUnrolled3D) renderUnrolledStrips3D();
+}
+
 export function ensurePqTabReady(opts = {}) {
     if (!appState.lastHostGraph && !appState.lastFDMResult && actions.refreshHostGraph) {
         actions.refreshHostGraph({ preserveFixed: true });
@@ -771,6 +1101,8 @@ export function ensurePqTabReady(opts = {}) {
         if (appState.fdmState.triggerOnHost && appState.lastFDMResult && actions.renderFDMNetwork) actions.renderFDMNetwork(appState.lastFDMResult);
         else if (actions.renderHostNetworkInFdmGroup) actions.renderHostNetworkInFdmGroup();
     }
+    updateUnrollCellPickerUI();
+    highlightSelectedCells3D();
 }
 
 export function initTab4PqMesh() {
@@ -780,6 +1112,9 @@ export function initTab4PqMesh() {
     actions.toggleUnroll3DFromUI = toggleUnroll3DFromUI;
     actions.drawUnrolledLoopCanvas = drawUnrolledLoopCanvas;
     actions.ensurePqTabReady = ensurePqTabReady;
+    actions.updateUnrollCellPickerUI = updateUnrollCellPickerUI;
+    actions.highlightSelectedCells3D = highlightSelectedCells3D;
+    actions.selectUnrollCellByClick = selectUnrollCellByClick;
 
     syncTubeWallRadiiUI();
     const sched = (opts) => { if (actions.scheduleLiveFdmPqUpdate) actions.scheduleLiveFdmPqUpdate(opts); };
@@ -816,6 +1151,157 @@ export function initTab4PqMesh() {
     bindClick('btn-only-pq-opt', () => applyOnlyPQOptimizationFromUI());
     bindClick('btn-toggle-unroll-3d', () => toggleUnroll3DFromUI());
 
+    const chkGroupCell = $('chk-unroll-group-cell');
+    if (chkGroupCell) {
+        chkGroupCell.addEventListener('change', e => {
+            appState.unrollGroupByCell = !!e.target.checked;
+            if (appState.faceLoopState.showUnrolled3D) renderUnrolledStrips3D();
+        });
+    }
+
+    const selCells = $('sel-unroll-cells');
+    if (selCells) {
+        selCells.addEventListener('change', () => {
+            const selectedVals = Array.from(selCells.selectedOptions).map(o => o.value);
+            const statusEl = $('unroll-cell-status');
+            const totalCells = selCells.options.length - (selCells.options[0]?.value === 'all' ? 1 : 0);
+            if (selectedVals.includes('all')) {
+                for (let i = 0; i < selCells.options.length; i++) {
+                    selCells.options[i].selected = selCells.options[i].value === 'all';
+                }
+                appState.unrollSelectedCells = 'all';
+                if (statusEl) statusEl.textContent = `All ${totalCells} cells selected`;
+            } else if (selectedVals.length === 0) {
+                appState.unrollSelectedCells = [];
+                if (statusEl) statusEl.textContent = 'None selected (0 bars)';
+            } else {
+                appState.unrollSelectedCells = selectedVals;
+                if (statusEl) statusEl.textContent = `${selectedVals.length} of ${totalCells} cells selected`;
+            }
+            highlightSelectedCells3D();
+            if (appState.faceLoopState.showUnrolled3D) renderUnrolledStrips3D();
+        });
+    }
+
+    bindClick('btn-unroll-cell-all', () => {
+        const selEl = $('sel-unroll-cells');
+        if (!selEl) return;
+        for (let i = 0; i < selEl.options.length; i++) {
+            selEl.options[i].selected = selEl.options[i].value === 'all';
+        }
+        appState.unrollSelectedCells = 'all';
+        const totalCells = selEl.options.length - (selEl.options[0]?.value === 'all' ? 1 : 0);
+        const statusEl = $('unroll-cell-status');
+        if (statusEl) statusEl.textContent = `All ${totalCells} cells selected`;
+        highlightSelectedCells3D();
+        if (appState.faceLoopState.showUnrolled3D) renderUnrolledStrips3D();
+    });
+
+    bindClick('btn-unroll-cell-clear', () => {
+        const selEl = $('sel-unroll-cells');
+        if (!selEl) return;
+        for (let i = 0; i < selEl.options.length; i++) {
+            selEl.options[i].selected = false;
+        }
+        appState.unrollSelectedCells = [];
+        const statusEl = $('unroll-cell-status');
+        if (statusEl) statusEl.textContent = 'None selected (0 bars)';
+        highlightSelectedCells3D();
+        if (appState.faceLoopState.showUnrolled3D) renderUnrolledStrips3D();
+    });
+
+    bindClick('btn-pq-export-laser-svg', async () => {
+        const st = $('unroll-cell-status');
+        const say = (t, col) => { if (st) { st.textContent = t; st.style.color = col || ''; } };
+        try {
+            if ((!appState.lastSolidData || appState.lastSolidData.vertices.length === 0) && actions.solidifyActiveGraph) actions.solidifyActiveGraph();
+            const activeG = actions.getActiveGraphWithAnchors ? actions.getActiveGraphWithAnchors() : null;
+            if (!activeG || !appState.lastSolidData) { say('Laser: solidify first', '#f87171'); return; }
+            // browser may hold an old cached core module -> load a fresh copy of the unroll code
+            const UP = await import(`../../core/unroll_patterns.mjs?v=${Date.now()}`);
+            const sel = appState.unrollSelectedCells;
+            const cellPart = (sel && sel !== 'all' && Array.isArray(sel) && sel.length) ? `_cells_${sel.join('-')}` : '';
+            const baseName = `TopoGen_FDM_${appState.currentTilePreset}${cellPart}_${Date.now()}`;
+            const { unrolledJson } = UP.buildUnrolledPatterns(activeG, appState.lastSolidData, {
+                name: baseName, outerRadiusM: appState.tubeState.radius, nSides: appState.tubeState.nSides,
+                longitudinalSubdivLevels: appState.tubeState.longitudinalSubdivLevels, groupByCell: appState.unrollGroupByCell,
+                selectedCells: appState.unrollSelectedCells, voxelSize: appState.VOXEL_SIZE, gridOrigin: appState.GRID_ORIGIN
+            });
+            const minEl = $('num-laser-min-fold'), lblEl = $('chk-laser-labels');
+            const m = minEl ? parseFloat(minEl.value) : 5;
+            const out = {};
+            const svg = UP.buildUnrolledPatternsLaserSVG(unrolledJson, { minFoldDeg: Number.isFinite(m) ? m : 5, labels: lblEl ? lblEl.checked : true, sheet: readLaserSheetOptions(), out });
+            downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), `${baseName}.laser.svg`);
+            const cl = unrolledJson.closure || {};
+            const cellTxt = cl.cells ? Object.entries(cl.cells).map(([k, c]) => c.closed ? `${k} closed ✓` : `${k} OPEN ${c.openEdges}`).join(' · ') : 'no check';
+            console.log('[laser closure]', cl);
+            const shTxt = out.sheets ? ` · ${out.sheets} sheets` : '';
+            const ovTxt = (out.oversize && out.oversize.length) ? ` · ⚠ ${out.oversize.length} piece(s) bigger than sheet` : '';
+            say(`Laser saved${shTxt}${ovTxt} · ${(unrolledJson.endCaps || []).length} caps · ${cellTxt}`, ovTxt ? '#fbbf24' : (cl.closed ? '#4ade80' : '#fbbf24'));
+        } catch (err) {
+            console.error('Laser SVG failed', err);
+            say(`Laser error: ${err && err.message ? err.message : err}`, '#f87171');
+        }
+    });
+
+    // Claude 11/27: same packed laser layout as a Rhino .3dm (mm), layers CUT / SCORE / LABEL / SHEET, one group per module
+    bindClick('btn-pq-export-laser-3dm', async () => {
+        const st = $('unroll-cell-status');
+        const say = (t, col) => { if (st) { st.textContent = t; st.style.color = col || ''; } };
+        try {
+            if ((!appState.lastSolidData || appState.lastSolidData.vertices.length === 0) && actions.solidifyActiveGraph) actions.solidifyActiveGraph();
+            const activeG = actions.getActiveGraphWithAnchors ? actions.getActiveGraphWithAnchors() : null;
+            if (!activeG || !appState.lastSolidData) { say('Laser 3DM: solidify first', '#f87171'); return; }
+            if (appState.rhinoReady) await appState.rhinoReady;
+            const rhino = appState.rhino; if (!rhino) { say('Laser 3DM: rhino3dm not loaded', '#f87171'); return; }
+            const UP = await import(`../../core/unroll_patterns.mjs?v=${Date.now()}`);
+            const sel = appState.unrollSelectedCells;
+            const cellPart = (sel && sel !== 'all' && Array.isArray(sel) && sel.length) ? `_cells_${sel.join('-')}` : '';
+            const baseName = `TopoGen_FDM_${appState.currentTilePreset}${cellPart}_${Date.now()}`;
+            const { unrolledJson } = UP.buildUnrolledPatterns(activeG, appState.lastSolidData, {
+                name: baseName, outerRadiusM: appState.tubeState.radius, nSides: appState.tubeState.nSides,
+                longitudinalSubdivLevels: appState.tubeState.longitudinalSubdivLevels, groupByCell: appState.unrollGroupByCell,
+                selectedCells: appState.unrollSelectedCells, voxelSize: appState.VOXEL_SIZE, gridOrigin: appState.GRID_ORIGIN
+            });
+            const minEl = $('num-laser-min-fold'), lblEl = $('chk-laser-labels');
+            const m = minEl ? parseFloat(minEl.value) : 5;
+            const sheet = readLaserSheetOptions() || { w: 420, h: 297, margin: 10, gap: 5 };
+            const geom = {}, out = {};
+            UP.buildUnrolledPatternsLaserSVG(unrolledJson, { minFoldDeg: Number.isFinite(m) ? m : 5, labels: lblEl ? lblEl.checked : true, sheet, out, geom });
+            const doc = new rhino.File3dm();
+            try { doc.settings().modelUnitSystem = rhino.UnitSystem.Millimeters; } catch (e) { }
+            const layer = (name, r, g, b) => { const idx = doc.layers().count; const L = new rhino.Layer(); L.name = name; L.color = { r, g, b, a: 255 }; doc.layers().add(L); L.delete(); return idx; };
+            const LC = layer('CUT', 255, 0, 0), LS = layer('SCORE', 0, 0, 255), LN = layer('PIECE_NAME', 0, 0, 0), LSE = layer('SEAM_LABEL', 0, 160, 0), LH = layer('SHEET', 150, 150, 150);
+            const groupOf = new Map(); const OT = doc.objects();
+            const grp = (cell) => { if (!groupOf.has(cell)) { const g = new rhino.Group(); g.name = `module ${cell}`; doc.groups().add(g); g.delete(); groupOf.set(cell, doc.groups().count - 1); } return groupOf.get(cell); };
+            const add = (geo, li, cell, name) => { const a = new rhino.ObjectAttributes(); a.layerIndex = li; a.name = name || `module ${cell}`; try { a.addToGroup(grp(cell)); } catch (e) { } OT.add(geo, a); a.delete(); geo.delete(); };
+            const P = (p) => [p[0], -p[1], 0];
+            const poly = (pts) => { const pl = new rhino.Polyline(); pts.forEach(p => { const q = P(p); pl.add(q[0], q[1], q[2]); }); const c = pl.toPolylineCurve(); pl.delete(); return c; };
+            for (const c of (geom.cut || [])) add(poly(c.pts), LC, c.cell, c.name);
+            for (const c of (geom.score || [])) add(new rhino.LineCurve(P(c.pts[0]), P(c.pts[1])), LS, c.cell, c.name);
+            // engrave text as single-stroke lines (not TextDots): piece names / cap labels -> PIECE_NAME, seam letters -> SEAM_LABEL
+            for (const t of (geom.text || [])) for (const ln of UP.strokeTextLines(t.s, t.p[0], t.p[1], t.size)) add(poly(ln), t.kind === 'seam' ? LSE : LN, t.cell, t.s);
+            for (const s of (geom.sheets || [])) {
+                add(poly([[s.x, 0], [s.x + s.w, 0], [s.x + s.w, s.h], [s.x, s.h], [s.x, 0]]), LH, s.cell, `module ${s.cell} sheet ${s.index}/${s.count}`);
+                const lab = `module ${s.cell} · sheet ${s.index}/${s.count}${s.oversize ? ' OVERSIZE' : ''}`;
+                for (const ln of UP.strokeTextLines(lab, s.x + 4 + lab.length * 1.875, s.h - 4, 5)) add(poly(ln), LH, s.cell, lab);
+            }
+            const bytes = doc.toByteArray(); doc.delete();
+            downloadBlob(new Blob([bytes], { type: 'application/octet-stream' }), `${baseName}.laser.3dm`);
+            const ovTxt = (out.oversize && out.oversize.length) ? ` · ⚠ ${out.oversize.length} piece(s) bigger than sheet` : '';
+            say(`Laser 3DM saved · ${out.sheets || 0} sheets · ${(geom.cut || []).length} cut curves · layers CUT/SCORE/PIECE_NAME/SEAM_LABEL/SHEET${ovTxt}`, ovTxt ? '#fbbf24' : '#4ade80');
+        } catch (err) {
+            console.error('Laser 3DM failed', err);
+            say(`Laser 3DM error: ${err && err.message ? err.message : err}`, '#f87171');
+        }
+    });
+
+    bindClick('btn-pq-export-unrolled-svg', () => {
+        if (actions.exportUnrolledSVGFromUI) {
+            actions.exportUnrolledSVGFromUI();
+        }
+    });
+
     $$('.tube-color-btn').forEach(btn => btn.addEventListener('click', () => setTubeColorMode(btn.dataset.tubeColor)));
 
     const unrollCanvasEl = $('unroll-canvas');
@@ -827,4 +1313,6 @@ export function initTab4PqMesh() {
             }
         });
     }
+
+    updateUnrollCellPickerUI();
 }

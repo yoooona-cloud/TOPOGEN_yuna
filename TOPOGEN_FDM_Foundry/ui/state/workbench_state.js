@@ -218,6 +218,15 @@ export const appState = {
         showUnrolled3D: false,
         unrolledBedLayout: null
     },
+    unrollGroupByCell: false,
+    unrollSelectedCells: 'all',
+    showPieceLabels: true,
+    hoveredPieceLabel: null,
+    unrollTubeLabels3D: [],
+    unrollGroundLabels3D: [],
+    selectedCellBoxLabels3D: [],
+    tubeQuadToCellKey: [],
+    tubeQuadToPiece: [],
 
     // Tab 5: 3D Space-Frame FEA
     lastFEAResult: null,

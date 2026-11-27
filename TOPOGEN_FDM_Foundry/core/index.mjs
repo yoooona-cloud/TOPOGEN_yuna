@@ -78,7 +78,8 @@ import {
     unrollFaceLoop2D,
     buildUnrolledPatterns,
     verifyUnrolledPatterns,
-    buildUnrolledPatternsSVG
+    buildUnrolledPatternsSVG,
+    buildUnrolledPatternsLaserSVG
 } from './unroll_patterns.mjs';
 
 import {
@@ -588,6 +589,7 @@ export const WFC_FDM_CORE = {
     buildUnrolledPatterns,
     verifyUnrolledPatterns,
     buildUnrolledPatternsSVG,
+    buildUnrolledPatternsLaserSVG,
     estimateFrameMechanics,
     analyzeSpaceFrameFEA,
     conditionCompressionOnlyNetwork,
@@ -670,6 +672,7 @@ export {
     buildUnrolledPatterns,
     verifyUnrolledPatterns,
     buildUnrolledPatternsSVG,
+    buildUnrolledPatternsLaserSVG,
     estimateFrameMechanics,
     analyzeSpaceFrameFEA,
     conditionCompressionOnlyNetwork,
