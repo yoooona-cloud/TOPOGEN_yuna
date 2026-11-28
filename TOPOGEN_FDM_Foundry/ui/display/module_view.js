@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { viewport } from './viewport_scene.js';
 import { appState, actions } from '../state/workbench_state.js';
 import { selectUnrollCellByClick, readLaserSheetOptions, updateUnrollCellPickerUI, highlightSelectedCells3D } from '../tabs/tab4_pq_mesh.js';
-import { computeMoldGroups } from './mold_check.js';
+import { computeMoldGroups } from './mold_check.js?v=1128d';
 
 const CAP_COL = { flat: '#f97316', L: '#facc15', P: '#ef4444', fan: '#d946ef' };
 const CAP_NAME = { flat: 'flat', L: 'ㄱ 2-face', P: '3-face', fan: 'bent fan' };
@@ -166,12 +166,15 @@ async function moldCheck(status) {
         const tolMM = Math.max(0.01, parseFloat(el('mold-tol').value) || 1);
         const t0 = performance.now();
         const cp = new Map(); for (const k of cells) cp.set(k, cellSurfacePoints(k));
-        const res = computeMoldGroups(cp, tolMM / 1000);
+        const allowMirror = !!(el('mold-mirror') && el('mold-mirror').checked);
+        const res = computeMoldGroups(cp, tolMM / 1000, allowMirror);
         mold = { groups: res.groups, colorOf: {}, groupOf: {} };
         res.groups.forEach((g, i) => g.cells.forEach(k => { mold.colorOf[k] = MOLD_COLS[i % MOLD_COLS.length]; mold.groupOf[k] = g.name; }));
-        out.innerHTML = `<b>${res.n} modules → ${res.groups.length} molds</b> (tol ${tolMM} mm, rotation ok, no mirror)<br>` +
+        out.innerHTML = `<b>${res.n} modules → ${res.groups.length} molds</b> (tol ${tolMM} mm, rotation ok, ${allowMirror ? 'mirror counted as same' : 'no mirror'})<br>` +
             res.groups.map((g, i) => `<a href="#" data-mold="${i}" style="color:${MOLD_COLS[i % MOLD_COLS.length]}">■ Mold ${g.name} ×${g.cells.length}</a>` +
-                `${g.cells.length > 1 ? ` <span style="color:#9ca3af">max ${(g.maxDevM * 1000).toFixed(2)} mm</span>` : ''}<br><span style="color:#9ca3af">${g.cells.join(' | ')}</span>`).join('<br>') +
+                `${g.cells.length > 1 ? ` <span style="color:#9ca3af">max ${(g.maxDevM * 1000).toFixed(2)} mm</span>` : ''}` +
+                `${g.near ? ` <span style="color:${g.near.mirror && Number.isFinite(g.near.devM) ? '#fbbf24' : '#9ca3af'}">${Number.isFinite(g.near.devM) ? `≈ ${g.near.name} ${g.near.mirror ? 'MIRROR ' : ''}off ${(g.near.devM * 1000).toFixed(1)} mm` : `> ${Math.round(g.nearLimitM * 1000)} mm from all`}</span>` : ''}` +
+                `<br><span style="color:#9ca3af">${g.cells.map(c => (g.mirrored && g.mirrored.includes(c)) ? c + ' (mirror)' : c).join(' | ')}</span>`).join('<br>') +
             `<br><span style="color:#6b7280">click a mold = select its modules · ${Math.round(performance.now() - t0)} ms</span>`;
         out.querySelectorAll('[data-mold]').forEach(a => a.addEventListener('click', (e) => {
             e.preventDefault(); const g = mold.groups[Number(a.dataset.mold)];

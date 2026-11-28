@@ -43,7 +43,7 @@ function directedMax(A, gridB, h, limit) {
  * @param {number} tolM  max allowed deviation (metres)
  * @returns {{ groups: {name, rep, cells, maxDevM, rotOf}[], n }}
  */
-export function computeMoldGroups(cellPoints, tolM = 0.001) {
+export function computeMoldGroups(cellPoints, tolM = 0.001, allowMirror = false) {
     const h = Math.max(tolM * 3, 0.002);
     const keys = [...cellPoints.keys()];
     const groups = [];
@@ -55,18 +55,36 @@ export function computeMoldGroups(cellPoints, tolM = 0.001) {
             if (!A.length || !R.length || Math.max(A.length, R.length) / Math.min(A.length, R.length) > 1.15) continue;
             const gridR = g.grid || (g.grid = makeGrid(R, h));
             let best = Infinity, bestRot = -1;
-            ROTATIONS.forEach((M, ri) => {
-                const Ar = A.map(p => [M[0][0] * p[0] + M[0][1] * p[1] + M[0][2] * p[2], M[1][0] * p[0] + M[1][1] * p[1] + M[1][2] * p[2], M[2][0] * p[0] + M[2][1] * p[1] + M[2][2] * p[2]]);
+            for (const mir of (allowMirror ? [false, true] : [false])) ROTATIONS.forEach((M, ri0) => {
+                const ri = mir ? ri0 + 100 : ri0; // >= 100 = mirrored
+                const Ar = A.map(p0 => { const p = mir ? [-p0[0], p0[1], p0[2]] : p0; return [M[0][0] * p[0] + M[0][1] * p[1] + M[0][2] * p[2], M[1][0] * p[0] + M[1][1] * p[1] + M[1][2] * p[2], M[2][0] * p[0] + M[2][1] * p[1] + M[2][2] * p[2]]; });
                 const d1 = directedMax(Ar, gridR, h, tolM); if (d1 > tolM) return;
                 const d2 = directedMax(R, makeGrid(Ar, h), h, tolM); if (d2 > tolM) return;
                 const d = Math.max(d1, d2); if (d < best) { best = d; bestRot = ri; }
             });
-            if (bestRot >= 0) { g.cells.push(k); g.maxDevM = Math.max(g.maxDevM, best); g.rotOf[k] = bestRot; placed = true; break; }
+            if (bestRot >= 0) { g.cells.push(k); g.maxDevM = Math.max(g.maxDevM, best); g.rotOf[k] = bestRot; if (bestRot >= 100) (g.mirrored || (g.mirrored = [])).push(k); placed = true; break; }
         }
-        if (!placed) groups.push({ rep: k, cells: [k], maxDevM: 0, rotOf: { [k]: 0 } });
+        if (!placed) {
+            // diagnostics: how far is this module from each existing mold (best rotation), and is it a mirror image?
+            let near = null;
+            for (const g of groups) {
+                const R = cellPoints.get(g.rep); if (!A.length || !R.length) continue;
+                const H = Math.max(h * 4, 0.01), gridR = makeGrid(R, H);
+                for (const mir of [false, true]) ROTATIONS.forEach((M) => {
+                    const Ar = A.map(p0 => { const p = mir ? [-p0[0], p0[1], p0[2]] : p0;
+                        return [M[0][0] * p[0] + M[0][1] * p[1] + M[0][2] * p[2], M[1][0] * p[0] + M[1][1] * p[1] + M[1][2] * p[2], M[2][0] * p[0] + M[2][1] * p[1] + M[2][2] * p[2]]; });
+                    const d1 = directedMax(Ar, gridR, H, near ? near.devM : Infinity); if (near && d1 >= near.devM) return;
+                    const d = Math.max(d1, directedMax(R, makeGrid(Ar, H), H, near ? near.devM : Infinity));
+                    if (!near || d < near.devM) near = { rep: g.rep, devM: d, mirror: mir };
+                });
+            }
+            groups.push({ rep: k, cells: [k], maxDevM: 0, rotOf: { [k]: 0 }, near, nearLimitM: Math.max(h * 4, 0.01) });
+        }
     }
     groups.sort((a, b) => b.cells.length - a.cells.length);
     const nameOf = (i) => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
     groups.forEach((g, i) => { g.name = nameOf(i); delete g.grid; });
+    const nameOfRep = {}; groups.forEach(g => nameOfRep[g.rep] = g.name);
+    groups.forEach(g => { if (g.near) g.near.name = nameOfRep[g.near.rep]; });
     return { groups, n: keys.length };
 }
