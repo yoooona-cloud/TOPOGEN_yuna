@@ -632,7 +632,7 @@ function finalizeSolidMesh(rawVertices, quads, triangles, fixedRawIndices, optio
     };
 }
 
-function appendPureQuadLeafCap(addVert, quads, quadIsCap, centerPt, ringIdx, isStartEnd) {
+function appendPureQuadLeafCap(addVert, quads, quadIsCap, centerPt, ringIdx, isStartEnd, verts = null) {
     const N = ringIdx.length;
     if (N < 4) return;
     if (N === 4) {
@@ -642,12 +642,23 @@ function appendPureQuadLeafCap(addVert, quads, quadIsCap, centerPt, ringIdx, isS
         return;
     }
     // Even N >= 6: cap around center vertex using N / 2 strictly planar quads (0 triangles!)
+    // Claude 11/28: which alternate ring vertices become the quad "corners" (even or odd) used to depend on where the
+    // ring happened to start, so mirrored tubes got differently fanned caps -> after Catmull-Clark the model was no
+    // longer symmetric. Pick the class by a score that is unchanged by X / Y / Z mirrors and X<->Y swaps instead.
+    let o = 0;
+    if (verts && centerPt) {
+        const score = [0, 0];
+        for (let t = 0; t < N; t++) { const v = verts[ringIdx[t]]; if (!v) continue;
+            const dx = Math.abs(v.x - centerPt.x), dy = Math.abs(v.y - centerPt.y), dz = Math.abs(v.z - centerPt.z);
+            score[t % 2] += 1.618 * dz + dx + dy + 0.414 * Math.max(dx, dy); }
+        if (score[1] > score[0] + 1e-9) o = 1;
+    }
     const c = addVert(centerPt);
     const half = Math.floor(N / 2);
     for (let k = 0; k < half; k++) {
-        const i0 = ringIdx[(2 * k) % N];
-        const i1 = ringIdx[(2 * k + 1) % N];
-        const i2 = ringIdx[(2 * k + 2) % N];
+        const i0 = ringIdx[(2 * k + o) % N];
+        const i1 = ringIdx[(2 * k + 1 + o) % N];
+        const i2 = ringIdx[(2 * k + 2 + o) % N];
         if (isStartEnd) {
             quads.push([c, i2, i1, i0]);
         } else {
@@ -906,10 +917,10 @@ function solidifyGraphBisectorStitched(nSides, wid, nodes, edges, activeEdges, a
         }
 
         if (capLeafEnds && ring1.isLeaf) {
-            appendPureQuadLeafCap(addVert, quads, quadIsCap, V1, idx1, true);
+            appendPureQuadLeafCap(addVert, quads, quadIsCap, V1, idx1, true, rawVertices);
         }
         if (capLeafEnds && ring2.isLeaf) {
-            appendPureQuadLeafCap(addVert, quads, quadIsCap, V2, idx2, false);
+            appendPureQuadLeafCap(addVert, quads, quadIsCap, V2, idx2, false, rawVertices);
         }
     }
 
@@ -1164,8 +1175,8 @@ function solidifyGraph(graphVertices, graphEdges, options = {}) {
             rRings: Array.from({ length: nBSpec + 1 }, (_, m) => r_start + (m / nBSpec) * (r_end - r_start))
         };
 
-        if (capLeafEnds && v1_val === 1) appendPureQuadLeafCap(addVert, quads, quadIsCap, pStart, idx1, true);
-        if (capLeafEnds && v2_val === 1) appendPureQuadLeafCap(addVert, quads, quadIsCap, pEnd, idx2, false);
+        if (capLeafEnds && v1_val === 1) appendPureQuadLeafCap(addVert, quads, quadIsCap, pStart, idx1, true, rawVertices);
+        if (capLeafEnds && v2_val === 1) appendPureQuadLeafCap(addVert, quads, quadIsCap, pEnd, idx2, false, rawVertices);
     }
 
     const mergedJoint = mergeTrianglesToQuads(rawVertices, jointTriangles);

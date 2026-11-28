@@ -89,3 +89,8 @@
 - Caps carry edge2D (loop edge -> 2D edge per cap piece; flat / L-fold / fan / 3-face) and seams[]. Shown in Laser .SVG (ENGRAVE_SEAM, green), Laser .3DM (SEAM_LABEL layer), Module View 2D, and the free-layout laser SVG.
 - Note found while testing: L-fold caps can be ~10% off in edge length when the opening is bent ~10 mm (the 2-plane split is projected, not exact). Flat and fan caps are exact.
 - Backup: backups_claude_1126/unroll_patterns.mjs.before_capseam_1127
+
+## 11/28 15:15 Claude — symmetric leaf caps (subdivision kept symmetric)
+- Problem: symmetric layout -> after Catmull-Clark (+PQ) the model was ~10 mm off-symmetric and W != D. Cause: core/pq_solidifier.mjs appendPureQuadLeafCap fans the 8-gon end cap into 4 quads starting from ring index 0; mirrored tubes start at a different vertex, so their caps were fanned the other way -> CC smoothed them differently.
+- Fix: the cap picks its quad corners (even or odd ring vertices) by a score that is unchanged by X / Y / Z mirrors and X<->Y swap. Tested with my_tiles X/Y tiles stacked 2x2x3: CC+PQ, CC x2, longitudinal, ring subdiv all symmetric to < 0.1 mm (was ~10 mm), mesh still watertight.
+- Backup: backups_claude_1126/pq_solidifier.mjs.before_symcap_1128
