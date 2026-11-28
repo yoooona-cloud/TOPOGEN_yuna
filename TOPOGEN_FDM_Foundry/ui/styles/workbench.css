@@ -165,6 +165,12 @@ body {
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    max-height: calc(100vh - 40px); /* Claude 11/28: never grow past the top of the window (header stays grabbable) */
+}
+.floating-display-hud #display-hud-collapsible {
+    overflow-y: auto;
+    min-height: 0;
+    flex: 1 1 auto;
 }
 
 .floating-display-hud.minimized {
