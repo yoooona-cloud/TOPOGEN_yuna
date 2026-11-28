@@ -94,3 +94,9 @@
 - Problem: symmetric layout -> after Catmull-Clark (+PQ) the model was ~10 mm off-symmetric and W != D. Cause: core/pq_solidifier.mjs appendPureQuadLeafCap fans the 8-gon end cap into 4 quads starting from ring index 0; mirrored tubes start at a different vertex, so their caps were fanned the other way -> CC smoothed them differently.
 - Fix: the cap picks its quad corners (even or odd ring vertices) by a score that is unchanged by X / Y / Z mirrors and X<->Y swap. Tested with my_tiles X/Y tiles stacked 2x2x3: CC+PQ, CC x2, longitudinal, ring subdiv all symmetric to < 0.1 mm (was ~10 mm), mesh still watertight.
 - Backup: backups_claude_1126/pq_solidifier.mjs.before_symcap_1128
+
+## 11/28 15:40 Claude — Mold Check (V2 page, Module View panel)
+- New ui/display/mold_check.js (computeMoldGroups) + "Mold Check" block under Module View: tol (mm, default 1) + button.
+- Each module's tube surface (vertices of its strip quads, relative to its voxel centre) is compared with every mold found so far, trying the 24 cube rotations (no mirror: a mold casts one handedness). Same within tol -> same mold. Result: "N modules -> K molds", per mold the count, max deviation (mm) and cell list. Click a mold = selects those cells (Cell Picker highlight, so Laser export takes them) and jumps Module View there; "All modules (exploded)" colours the other modules by mold.
+- Test (my_tiles, Y legs + 3 X layers, 2x2): 16 modules -> 4 molds (one per layer, x4 each), max 0.3 mm coarse / 0.2 mm after Catmull-Clark+PQ.
+- Backups: backups_claude_1126/index_V2.before_mold_1128.html, module_view.before_mold_1128.js

@@ -248,6 +248,9 @@
                 <div class="grid grid-cols-2 gap-1"><button id="mv-show2d" class="cad-btn accent py-1">2D unroll (this module)</button><button id="mv-refresh" class="cad-btn py-1">Refresh</button></div>
                 <div id="mv-legend" class="text-[9px] font-mono text-gray-300 leading-snug break-words"></div>
                 <div id="mv-status" class="text-gray-400 break-words"></div>
+                <div class="text-pink-300 font-bold uppercase tracking-wider border-t border-gray-800 pt-2" title="Groups modules whose tube surface is the same shape (rotation allowed, no mirror) -> one mold each">Mold Check</div>
+                <div class="flex gap-1 items-center text-gray-300"><span>tol</span><input id="mv-mold-tol" type="number" min="0.1" step="0.1" value="1" class="w-12 bg-gray-950 border border-gray-700 rounded px-1 text-gray-200" aria-label="Mold tolerance mm"><span>mm</span><button id="mv-mold" class="cad-btn accent flex-1 py-1">Mold check</button></div>
+                <div id="mv-mold-out" class="text-[9px] font-mono text-gray-300 leading-snug break-words"></div>
             </section>
             <section class="space-y-1.5 border-t border-gray-800 pt-2 font-sans" id="v2-view-tools">
                 <div class="text-gray-400 font-bold uppercase tracking-wider">Camera Views</div>

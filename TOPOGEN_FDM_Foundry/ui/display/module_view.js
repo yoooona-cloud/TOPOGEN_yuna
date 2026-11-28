@@ -3,13 +3,16 @@
 import * as THREE from 'three';
 import { viewport } from './viewport_scene.js';
 import { appState, actions } from '../state/workbench_state.js';
-import { selectUnrollCellByClick, readLaserSheetOptions } from '../tabs/tab4_pq_mesh.js';
+import { selectUnrollCellByClick, readLaserSheetOptions, updateUnrollCellPickerUI, highlightSelectedCells3D } from '../tabs/tab4_pq_mesh.js';
+import { computeMoldGroups } from './mold_check.js';
 
 const CAP_COL = { flat: '#f97316', L: '#facc15', P: '#ef4444', fan: '#d946ef' };
 const CAP_NAME = { flat: 'flat', L: 'ㄱ 2-face', P: '3-face', fan: 'bent fan' };
 
 let group = null, data = null, cells = [], cur = 0, on = false, tubeWasVisible = true;
 let el = null;
+let mold = null; // Claude 11/28: { colorOf: {cellKey: hex}, groupOf: {cellKey: name}, groups }
+const MOLD_COLS = ['#22d3ee', '#f472b6', '#a3e635', '#fbbf24', '#818cf8', '#fb7185', '#34d399', '#f97316', '#c084fc', '#facc15'];
 
 function cellCenter(key) {
     const vs = Math.max(1e-4, Number(appState.VOXEL_SIZE) || 1.0);
@@ -63,7 +66,8 @@ function buildCell(key, offset, dim) {
             for (const [u, w] of [[a, b], [b, c], [c, d], [d, a]]) edgePos.push(u, w); }
         if (!pos.length) continue;
         const geo = new THREE.BufferGeometry().setFromPoints(pos); geo.computeVertexNormals();
-        g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: dim ? '#9ca3af' : (p.colorHex || '#60a5fa'), transparent: true, opacity: dim ? 0.25 : 0.85, side: THREE.DoubleSide, depthWrite: !dim })));
+        const mc = mold && mold.colorOf[key]; // exploded view: other modules coloured by their mold group
+        g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: dim ? (mc || '#9ca3af') : (p.colorHex || '#60a5fa'), transparent: true, opacity: dim ? (mc ? 0.55 : 0.25) : 0.85, side: THREE.DoubleSide, depthWrite: !dim })));
     }
     if (edgePos.length) g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(edgePos), new THREE.LineBasicMaterial({ color: '#111827', transparent: true, opacity: dim ? 0.2 : 0.6 })));
     const legend = [];
@@ -107,7 +111,7 @@ function render() {
 function renderLegend(key, legend) {
     const cl = data.closure && data.closure.cells ? data.closure.cells[key] : null;
     const closed = cl ? (cl.closed ? '<span style="color:#4ade80">closed ✓</span>' : `<span style="color:#fbbf24">OPEN ${cl.openEdges}</span>`) : '';
-    el('cell').textContent = `module ${key}  (${cur + 1}/${cells.length})`;
+    el('cell').textContent = `module ${key}  (${cur + 1}/${cells.length})${mold && mold.groupOf[key] ? ` · mold ${mold.groupOf[key]}` : ''}`;
     el('legend').innerHTML = `${closed} · ${legend.length} caps<br>` + legend.map(c =>
         `<span style="color:${c.col}">■ C${c.n}</span> ${c.kind}${c.bent ? ` (${c.bent}mm)` : ''} <span style="color:#9ca3af">${c.label.replace(/^CAP\s*/, '')}</span>`).join('<br>');
 }
@@ -143,6 +147,43 @@ async function refresh(status) {
     catch (e) { status && status('Module view: ' + e.message); console.error(e); }
 }
 
+// surface points of one module (vertices of its strip quads), relative to the cell centre
+function cellSurfacePoints(key) {
+    const V = appState.lastSolidData.vertices, Q = appState.lastSolidData.quads;
+    const c = cellCenter(key), seen = new Set(), pts = [];
+    for (const bar of data.byCell.get(key).bars) for (const p of (bar.pieces || [])) for (const qi of (p.quadIndices3D || [])) {
+        const q = Q[qi]; if (!q) continue;
+        for (const vi of q) { if (seen.has(vi)) continue; seen.add(vi); const v = V[vi];
+            const x = Array.isArray(v) ? v : [v.x, v.y, v.z]; pts.push([x[0] - c.x, x[1] - c.y, x[2] - c.z]); }
+    }
+    return pts;
+}
+
+async function moldCheck(status) {
+    const out = el('mold-out');
+    try {
+        await compute();
+        const tolMM = Math.max(0.01, parseFloat(el('mold-tol').value) || 1);
+        const t0 = performance.now();
+        const cp = new Map(); for (const k of cells) cp.set(k, cellSurfacePoints(k));
+        const res = computeMoldGroups(cp, tolMM / 1000);
+        mold = { groups: res.groups, colorOf: {}, groupOf: {} };
+        res.groups.forEach((g, i) => g.cells.forEach(k => { mold.colorOf[k] = MOLD_COLS[i % MOLD_COLS.length]; mold.groupOf[k] = g.name; }));
+        out.innerHTML = `<b>${res.n} modules → ${res.groups.length} molds</b> (tol ${tolMM} mm, rotation ok, no mirror)<br>` +
+            res.groups.map((g, i) => `<a href="#" data-mold="${i}" style="color:${MOLD_COLS[i % MOLD_COLS.length]}">■ Mold ${g.name} ×${g.cells.length}</a>` +
+                `${g.cells.length > 1 ? ` <span style="color:#9ca3af">max ${(g.maxDevM * 1000).toFixed(2)} mm</span>` : ''}<br><span style="color:#9ca3af">${g.cells.join(' | ')}</span>`).join('<br>') +
+            `<br><span style="color:#6b7280">click a mold = select its modules · ${Math.round(performance.now() - t0)} ms</span>`;
+        out.querySelectorAll('[data-mold]').forEach(a => a.addEventListener('click', (e) => {
+            e.preventDefault(); const g = mold.groups[Number(a.dataset.mold)];
+            appState.unrollSelectedCells = [...g.cells]; try { updateUnrollCellPickerUI(); highlightSelectedCells3D(); } catch (er) { }
+            const i = cells.indexOf(g.cells[0]); if (i >= 0) { cur = i; render(); }
+            status && status(`mold ${g.name}: ${g.cells.length} modules selected`);
+        }));
+        render();
+        console.log('[mold check]', res);
+    } catch (e) { out.textContent = 'Mold check: ' + e.message; console.error(e); }
+}
+
 function select(i) {
     if (!cells.length) return;
     cur = (i + cells.length) % cells.length;
@@ -167,4 +208,5 @@ export function initModuleView() {
     el('all').addEventListener('change', render);
     el('explode').addEventListener('input', render);
     el('show2d').addEventListener('click', async () => { if (!data) await refresh(status); show2D(); });
+    if (el('mold')) el('mold').addEventListener('click', () => moldCheck(status));
 }
