@@ -117,3 +117,10 @@
 ## 11/30 11:10 Claude — engraved text size inputs
 - PQ panel under Tape tabs: "Text mm: name 4.5 / seam 4 / cap 3" (font size; letter height 0.75x). Defaults raised from 4 / 3.5 / 3. Labels still shrink to fit small pieces. Used by Laser .SVG, .3DM, Module View.
 - Backups: backups_claude_1126/*.before_textsize_1130
+
+## 11/30 22:45 Claude — export modules as 3D objects (Module View)
+- V2 Module View: buttons "Modules .3DM" and "Modules .OBJ" (under 2D unroll / Refresh). Every module = its strip pieces + its end caps (closed unit, checked: 0 open edges per module on a 4-module test). Units mm.
+- Positions: exploded with the current gap when "All modules (exploded)" is on, else in place.
+- .3DM: layers STRIPS / CAPS, one Rhino group per module ("module i,j,k"), each piece/cap its own mesh named "module i,j,k · <piece>" / "module i,j,k · C<n> <kind>". .OBJ: one o per piece/cap, g module_i_j_k.
+- module_view import versioned ?v=1130a. Backups: backups_claude_1126/module_view.before_export_1130.js, index_V2.before_export_1130.html
+- 11/30 23:05: Modules .3DM now has one layer per module "MODULE i,j,k" (own colour; hide/lock/recolour e.g. cast vs not yet) + LABELS layer with a TextDot "i,j,k" 40 mm above each module (in its group). Caps named "module i,j,k · cap C<n> ...". Checked with rhino3dm 8.4 in node: layers / group / TextDot read back OK. Import ?v=1130b.

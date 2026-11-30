@@ -2,7 +2,7 @@
 // optionally all modules exploded, plus that module's laser unroll (strips + caps) in a 2D panel.
 import * as THREE from 'three';
 import { viewport } from './viewport_scene.js';
-import { appState, actions } from '../state/workbench_state.js';
+import { appState, actions, downloadBlob } from '../state/workbench_state.js';
 import { selectUnrollCellByClick, readLaserSheetOptions, updateUnrollCellPickerUI, highlightSelectedCells3D } from '../tabs/tab4_pq_mesh.js';
 import { computeMoldGroups } from './mold_check.js?v=1128d';
 
@@ -187,6 +187,82 @@ async function moldCheck(status) {
     } catch (e) { out.textContent = 'Mold check: ' + e.message; console.error(e); }
 }
 
+// Claude 11/30 — EXPORT the modules as 3D objects (each module = its strip pieces + its end caps, closed unit).
+// Positions = exploded with the current gap when "All modules (exploded)" is on, else in place. Units: mm.
+// Every strip piece and every cap is its own object, named "module i,j,k · <piece>" / "module i,j,k · C<n> <kind>".
+function collectModules() {
+    const V = appState.lastSolidData.vertices, Q = appState.lastSolidData.quads;
+    const P = (i) => { const v = V[i]; return Array.isArray(v) ? [v[0], v[1], v[2]] : [v.x, v.y, v.z]; };
+    const exploded = el('all').checked, explode = Number(el('explode').value) || 0;
+    const centre = new THREE.Vector3(); cells.forEach(k => centre.add(cellCenter(k))); centre.multiplyScalar(1 / cells.length);
+    return cells.map(key => {
+        const off = exploded ? cellCenter(key).sub(centre).multiplyScalar(explode) : new THREE.Vector3();
+        const o = [off.x, off.y, off.z], T = (p) => [(p[0] + o[0]) * 1000, (p[1] + o[1]) * 1000, (p[2] + o[2]) * 1000];
+        const { bars, caps } = data.byCell.get(key);
+        const parts = [];
+        for (const bar of bars) for (const pc of (bar.pieces || [])) {
+            const quads = (pc.quadIndices3D || []).map(qi => Q[qi]).filter(Boolean).map(q => q.map(i => T(P(i))));
+            if (quads.length) parts.push({ kind: 'strip', name: pc.label || `B${bar.edgeIndex}`, quads, tris: [] });
+        }
+        caps.forEach((cap, n) => {
+            const tris = []; const t3 = cap.tris3D || [];
+            for (let i = 0; i + 2 < t3.length; i += 3) tris.push([T(t3[i]), T(t3[i + 1]), T(t3[i + 2])]);
+            if (tris.length) parts.push({ kind: 'cap', name: `C${n + 1} ${CAP_NAME[cap.capKind] || cap.capKind}`, quads: [], tris });
+        });
+        return { key, parts };
+    });
+}
+
+function exportModulesOBJ(status) {
+    const mods = collectModules(); const L = ['# TOPOGEN modules (strips + caps), units mm', `# ${mods.length} modules, ${el('all').checked ? 'exploded' : 'in place'}`];
+    let vi = 1; const f6 = v => v.toFixed(3);
+    for (const m of mods) for (const pt of m.parts) {
+        L.push(`o module_${m.key.replace(/,/g, '_')}__${pt.kind}__${pt.name.replace(/[^A-Za-z0-9.,_-]+/g, '_')}`);
+        L.push(`g module_${m.key.replace(/,/g, '_')}`);
+        L.push(`usemtl ${pt.kind}`);
+        const map = new Map(); const idx = (p) => { const k = p.map(f6).join(' '); if (!map.has(k)) { map.set(k, vi++); L.push(`v ${k}`); } return map.get(k); };
+        for (const q of pt.quads) L.push('f ' + q.map(idx).join(' '));
+        for (const t of pt.tris) L.push('f ' + t.map(idx).join(' '));
+    }
+    downloadBlob(new Blob([L.join('\n') + '\n'], { type: 'text/plain' }), `TopoGen_modules_${Date.now()}.obj`);
+    status && status(`OBJ saved · ${mods.length} modules`);
+}
+
+async function exportModules3DM(status) {
+    if (appState.rhinoReady) await appState.rhinoReady;
+    const rhino = appState.rhino; if (!rhino) { status && status('rhino3dm not loaded'); return; }
+    const mods = collectModules();
+    const doc = new rhino.File3dm();
+    try { doc.settings().modelUnitSystem = rhino.UnitSystem.Millimeters; } catch (e) { }
+    const layer = (name, r, g, b) => { const idx = doc.layers().count; const Ly = new rhino.Layer(); Ly.name = name; Ly.color = { r, g, b, a: 255 }; doc.layers().add(Ly); Ly.delete(); return idx; };
+    // Claude 11/30: one layer per module ("MODULE 0,1,0") so each unit can be hidden / locked / recoloured
+    // (e.g. already cast vs not yet), + a LABELS layer with a TextDot "0,1,0" above every module.
+    const LL = layer('LABELS', 0, 0, 0);
+    const PAL = [[96, 165, 250], [244, 114, 182], [163, 230, 53], [251, 191, 36], [129, 140, 248], [52, 211, 153], [249, 115, 22], [192, 132, 252]];
+    mods.forEach((m, i) => { const c = PAL[i % PAL.length]; m.layer = layer(`MODULE ${m.key}`, c[0], c[1], c[2]); });
+    for (const m of mods) {
+        const gr = new rhino.Group(); gr.name = `module ${m.key}`; doc.groups().add(gr); gr.delete(); const gi = doc.groups().count - 1;
+        for (const pt of m.parts) {
+            const mesh = new rhino.Mesh(); const vl = mesh.vertices(), fl = mesh.faces(); let b = 0;
+            for (const q of pt.quads) { q.forEach(p => vl.add(p[0], p[1], p[2])); fl.addQuadFace(b, b + 1, b + 2, b + 3); b += 4; }
+            for (const t of pt.tris) { t.forEach(p => vl.add(p[0], p[1], p[2])); fl.addTriFace(b, b + 1, b + 2); b += 3; }
+            try { mesh.normals().computeNormals(); } catch (e) { try { mesh.computeNormals(); } catch (e2) { } }
+            try { mesh.compact(); } catch (e) { }
+            const a = new rhino.ObjectAttributes(); a.layerIndex = m.layer; a.name = `module ${m.key} · ${pt.kind === 'cap' ? 'cap ' : ''}${pt.name}`;
+            try { a.addToGroup(gi); } catch (e) { }
+            doc.objects().add(mesh, a); a.delete(); mesh.delete();
+        }
+        // label dot above the module (top of its bounding box + 40 mm, centred)
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+        for (const pt of m.parts) for (const f of [...pt.quads, ...pt.tris]) for (const p of f) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); z1 = Math.max(z1, p[2]); }
+        if (Number.isFinite(x0)) { const d = new rhino.TextDot(m.key, [(x0 + x1) / 2, (y0 + y1) / 2, z1 + 40]); try { d.fontHeight = 14; } catch (e) { }
+            const a = new rhino.ObjectAttributes(); a.layerIndex = LL; a.name = `module ${m.key}`; try { a.addToGroup(gi); } catch (e) { } doc.objects().add(d, a); a.delete(); d.delete(); }
+    }
+    const bytes = doc.toByteArray(); doc.delete();
+    downloadBlob(new Blob([bytes], { type: 'application/octet-stream' }), `TopoGen_modules_${Date.now()}.3dm`);
+    status && status(`3DM saved · ${mods.length} modules · one layer per module (MODULE i,j,k) + LABELS dots · one group per module`);
+}
+
 function select(i) {
     if (!cells.length) return;
     cur = (i + cells.length) % cells.length;
@@ -212,4 +288,7 @@ export function initModuleView() {
     el('explode').addEventListener('input', render);
     el('show2d').addEventListener('click', async () => { if (!data) await refresh(status); show2D(); });
     if (el('mold')) el('mold').addEventListener('click', () => moldCheck(status));
+    const ex = async (fn) => { try { if (!data) await refresh(status); else await compute(); await fn(status); } catch (e) { status('Export: ' + e.message); console.error(e); } };
+    if (el('exp-3dm')) el('exp-3dm').addEventListener('click', () => ex(exportModules3DM));
+    if (el('exp-obj')) el('exp-obj').addEventListener('click', () => ex(exportModulesOBJ));
 }

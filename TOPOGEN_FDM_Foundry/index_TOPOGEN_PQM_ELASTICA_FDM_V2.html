@@ -246,6 +246,7 @@
                     <label class="flex items-center gap-1">gap<input type="range" id="mv-explode" min="0" max="1" step="0.05" value="0.35" class="w-full"></label>
                 </div>
                 <div class="grid grid-cols-2 gap-1"><button id="mv-show2d" class="cad-btn accent py-1">2D unroll (this module)</button><button id="mv-refresh" class="cad-btn py-1">Refresh</button></div>
+                <div class="grid grid-cols-2 gap-1" title="Every module (strips + caps) as 3D objects in mm. Exploded with the current gap when 'All modules (exploded)' is on, else in place. One group per module (Claude 11/30)"><button id="mv-exp-3dm" class="cad-btn py-1" style="color:#fbbf24;border-color:#fbbf24">Modules .3DM</button><button id="mv-exp-obj" class="cad-btn py-1">Modules .OBJ</button></div>
                 <div id="mv-legend" class="text-[9px] font-mono text-gray-300 leading-snug break-words"></div>
                 <div id="mv-status" class="text-gray-400 break-words"></div>
                 <div class="text-pink-300 font-bold uppercase tracking-wider border-t border-gray-800 pt-2" title="Groups modules whose tube surface is the same shape (rotation allowed, no mirror) -> one mold each">Mold Check</div>
@@ -309,7 +310,7 @@
     <!-- Modular Workbench Entrypoint (ES Modules — Zero Build Step) -->
     <script type="module">
 import './ui/main.js';
-import { initModuleView } from './ui/display/module_view.js?v=1128d';
+import { initModuleView } from './ui/display/module_view.js?v=1130b';
 initModuleView();
 import * as THREE from 'three';
 import { viewport } from './ui/display/viewport_scene.js';
