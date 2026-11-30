@@ -101,3 +101,19 @@
 - Test (my_tiles, Y legs + 3 X layers, 2x2): 16 modules -> 4 molds (one per layer, x4 each), max 0.3 mm coarse / 0.2 mm after Catmull-Clark+PQ.
 - Backups: backups_claude_1126/index_V2.before_mold_1128.html, module_view.before_mold_1128.js
 - 11/28 16:10: Mold Check diagnostics: each mold that stands alone shows its nearest other mold and how far off (mm), or "MIRROR" when it is only a mirror image of another one; checkbox "count mirror images as same". module_view / mold_check imports are versioned (?v=) so browsers load the new code.
+
+## 11/29 13:45 Claude — tape tabs + piece names inside the piece (laser sheets)
+- PQ panel, under Sheet: "Tape tabs" checkbox + len (20) / space (15) / depth (8) mm. Works with a Sheet size (A4/A3/Custom), in Laser .SVG, Laser .3DM and Module View 2D.
+- Tabs go on ONE side of every glued edge only: strip-strip seams (same bar or same module) -> the lower bar number / piece / quad gets it; strip-cap edges -> the cap gets the tab, the strip none. Joins to another module (N) are closed by caps, so no strip tab there.
+- Short trapezoid tabs spread evenly along each edge run, 2 mm clear of the ends. A run is split at every blue fold (score) line end and at corners > 30 deg -> a tab never crosses a fold, it folds with its piece. Gaps between tabs stay red cut.
+- New layers: TAB_CUT (magenta #FF00FF, cut) and TAB_FOLD (cyan, fold/score the hinge). SVG groups with the same names.
+- Piece names + cap labels are now placed INSIDE the piece: turned along the piece's long axis, moved/shrunk until the whole label fits inside, not over a fold line or a seam letter (engrave layer PIECE_NAME / ENGRAVE_NAME). .3DM stroke text rotates too.
+- Code: core/unroll_patterns.mjs computeSeamLabels (bar.tabEdges), addTapeTabs(), fitLabelInside(), buildPackedLaserSVG; ui/tabs/tab4_pq_mesh.js UI + readLaserSheetOptions().tabs + .3DM layers.
+- Backups: backups_claude_1126/unroll_patterns.mjs.before_tabs_1129, tab4_pq_mesh.js.before_tabs_1129
+- 11/29 13:55: label fit tries a grid of spots + 45° turns + down to 35% size (3-face cap labels now fit too). Check on 4 test models: every glued seam tab on one side only, 0 tabs crossing a fold, all names inside. Geom text carries fitted flag.
+- 11/29 14:10: seam letters (green) also fitted INSIDE their piece, near their edge spot, never overlapping another label (were overlapping / sticking out at slanted strip ends). Seam letters placed first, then the piece name. Check 4 models: all labels inside, 0 overlaps.
+- 11/29 14:35: cap name on the laser sheet shortened to 'C<no> cell-B<bars> <kind>' (e.g. 'C1 0,0,0-B0 3-face'; same C-number as the green C1.x seam letters and Module View). Label placement now also rejects any box that crosses the piece outline (missed before: the thin slit of 3-face / fan caps fell between the point probes, so the long CAP name ran over the cut lines). New independent check on the exported geometry (label strokes vs every cut/tab/fold line + label vs label) on 4 test models incl. a 3-face corner node: 0 crossings, 0 overlaps; the old version fails it (4 caps). Checker kept in project files: topogen_tabs_1129/check_labels.mjs
+
+## 11/30 11:10 Claude — engraved text size inputs
+- PQ panel under Tape tabs: "Text mm: name 4.5 / seam 4 / cap 3" (font size; letter height 0.75x). Defaults raised from 4 / 3.5 / 3. Labels still shrink to fit small pieces. Used by Laser .SVG, .3DM, Module View.
+- Backups: backups_claude_1126/*.before_textsize_1130

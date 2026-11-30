@@ -157,6 +157,10 @@ export function mountTab2Topo() {
                 <input type="checkbox" id="chk-merge-collinear" checked class="accent-red-500 rounded">
                 <span>Merge Collinear</span>
             </label>
+            <label class="flex items-center space-x-1.5 text-[10px] text-pink-300 cursor-pointer" title="Claude 11/28: keep a node where a strut crosses a tile/voxel face, so every bar belongs to ONE module (needed for per-module unroll, laser and Mold Check). The straight strut shape does not change.">
+                <input type="checkbox" id="chk-split-cell-faces" checked class="accent-pink-500 rounded">
+                <span>Split at tile faces</span>
+            </label>
         </div>
 
         <!-- Collapsible Adjacency Rules & Sub-Step Visualisation Accordion -->
@@ -825,11 +829,16 @@ export function buildWeldedGraph({ weldTol = 1e-4, mergeCollinear = appState.mer
     if (mergeCollinear && finalVerts.length > 0 && finalEdges.length > 0) {
         const adj = Array.from({ length: finalVerts.length }, () => new Set());
         for (const [u, w] of finalEdges) { adj[u].add(w); adj[w].add(u); }
+        // Claude 11/28: never merge through a vertex lying on a voxel face -> bars never span two modules
+        const keepFace = appState.splitAtCellFaces !== false;
+        const c0 = voxelCenter(0, 0, 0), vsz = Math.max(1e-9, VOXEL_SIZE);
+        const onCellFace = (p) => [p[0] - c0.x, p[1] - c0.y, p[2] - c0.z].some(d => { const t = d / vsz + 0.5; return Math.abs(t - Math.round(t)) < 1e-4; });
         let changed = true;
         while (changed) {
             changed = false;
             for (let i = 0; i < finalVerts.length; i++) {
                 if (adj[i].size !== 2) continue;
+                if (keepFace && onCellFace(finalVerts[i])) continue;
                 const [a, b] = Array.from(adj[i]);
                 if (a === b || adj[a].has(b)) continue;
                 const p = finalVerts[i], pa = finalVerts[a], pb = finalVerts[b];
@@ -1247,6 +1256,8 @@ export function initTab2Topo() {
 
     const chkMerge = $('chk-merge-collinear');
     if (chkMerge) chkMerge.addEventListener('change', (e) => { appState.mergeCollinearNodes = e.target.checked; draw(); });
+    const chkSplit = $('chk-split-cell-faces');
+    if (chkSplit) { chkSplit.checked = appState.splitAtCellFaces !== false; chkSplit.addEventListener('change', (e) => { appState.splitAtCellFaces = e.target.checked; appState.lastHostGraph = null; appState.lastFDMResult = null; draw(); }); }
 
     const chkSubstep = $('chk-substep');
     if (chkSubstep) {

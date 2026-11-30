@@ -162,6 +162,7 @@ export const appState = {
     simStepCount: 0,
     simRunning: false,
     mergeCollinearNodes: true,
+    splitAtCellFaces: true, // Claude 11/28: keep nodes on voxel faces (one module per bar)
     activeMeshEntry: null,
     lastWeldedGraph: {
         vertices: [],

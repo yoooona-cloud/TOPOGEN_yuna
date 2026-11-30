@@ -935,6 +935,11 @@ function computeSeamLabels(bars, solidData, barCellKeys) {
         const d = (p, r) => Math.hypot(p[0] - r[0], p[1] - r[1]);
         return o1.bi === o2.bi && ((d(o1.a, o2.a) < 1e-5 && d(o1.b, o2.b) < 1e-5) || (d(o1.a, o2.b) < 1e-5 && d(o1.b, o2.a) < 1e-5));
     };
+    // Claude 11/29: bar.tabEdges = 2D edge keys (same keys as the laser builder) that get a tape tab
+    const markTab = (o) => { const bar = bars[o.bi];
+        if (!bar.tabEdges) Object.defineProperty(bar, 'tabEdges', { value: new Set(), enumerable: false, writable: true });
+        const pk2 = (pt) => `${Math.round(pt[0] * 1e5)},${Math.round(pt[1] * 1e5)}`; const kA = pk2(o.a), kB = pk2(o.b);
+        bar.tabEdges.add(kA < kB ? `${kA}|${kB}` : `${kB}|${kA}`); };
     const groups = new Map(); // pairKey -> {kind, items:[[occA, occB]] or [occA]}
     for (const [key, list] of occ.entries()) {
         if (list.length >= 2) {
@@ -956,6 +961,11 @@ function computeSeamLabels(bars, solidData, barCellKeys) {
                 } catch (e) { /* ignore */ }
                 continue;
             }
+            // Claude 11/29: tape tab on ONE side of each glued seam (same bar / same cell only; N joins are closed by caps)
+            {   const sb = bars[o1.bi].edgeIndex === bars[o2.bi].edgeIndex, sc = bars[o1.bi].cellKey === bars[o2.bi].cellKey;
+                if (sb || sc) { const t1 = [bars[o1.bi].edgeIndex, o1.pi, o1.qi], t2 = [bars[o2.bi].edgeIndex, o2.pi, o2.qi];
+                    const firstIs1 = t1[0] !== t2[0] ? t1[0] < t2[0] : (t1[1] !== t2[1] ? t1[1] < t2[1] : t1[2] < t2[2]);
+                    markTab(firstIs1 ? o1 : o2); } }
             const A = `${o1.bi}:${o1.pi}`, B = `${o2.bi}:${o2.pi}`;
             const pk = A < B ? `${A}|${B}` : `${B}|${A}`;
             const first = A < B ? o1 : o2, second = A < B ? o2 : o1;
@@ -975,6 +985,7 @@ function computeSeamLabels(bars, solidData, barCellKeys) {
             const myCell = bars[o.bi].cellKey, otherCell = barCellKeys[ob];
             const pk = `${o.bi}:${o.pi}|bar${ob}`;
             const kind = (otherCell && otherCell !== myCell) ? 'N' : 'H?';
+            if (kind === 'H?' && myBarEdge < ob) markTab(o); // Claude 11/29: partner bar not exported -> same rule (lower bar number gets the tab)
             if (!groups.has(pk)) groups.set(pk, { kind, otherCell, otherBar: ob, pairs: [] });
             groups.get(pk).pairs.push([o]);
         }
@@ -1266,7 +1277,7 @@ function computeCapSeamLabels(bars, solidData, caps, seamLabels) {
         return [mx + dx / dl * off, my + dy / dl * off]; };
     const capNoInCell = new Map();
     for (const cap of caps) {
-        const ck = cap.cellKey || 'all'; const capNo = (capNoInCell.get(ck) || 0) + 1; capNoInCell.set(ck, capNo); let n = 0;
+        const ck = cap.cellKey || 'all'; const capNo = (capNoInCell.get(ck) || 0) + 1; capNoInCell.set(ck, capNo); let n = 0; cap.capNo = capNo;
         const L = cap.loopV || [], N = L.length; if (N < 3 || !cap.edge2D) continue;
         const pieceOf = L.map((v, t) => { const o = occ.get(ek(v, L[(t + 1) % N])); return o ? `${o.bi}:${o.pi}` : null; });
         let start = pieceOf.findIndex((p, t) => p !== pieceOf[(t - 1 + N) % N]); if (start < 0) start = 0;
@@ -1592,12 +1603,144 @@ function packLaserItemsMM(items, sheet) {
     return { sheets, oversize };
 }
 
+// ============================================================
+//  TAPE TABS (Claude 11/29): short trapezoid flaps on ONE side of each glued edge, for taping.
+//  it.tabSegs = cut segments that get tabs ({a, b, ref}: ref = point inside the piece). The run of tab
+//  edges is chained, split at every score (fold) line end and at corners > 30 deg -> a tab never crosses a
+//  fold, so it folds with its piece. On each run: tabs of T.len mm, >= T.gap mm apart (spread evenly),
+//  T.depth deep, 2 mm clear of the run ends. Gaps between tabs stay cut lines.
+//  Output: it.tabCut (outer outline, cut), it.tabFold (hinge line, fold), extra it.cut, it.pts.
+// ============================================================
+function addTapeTabs(it, T) {
+    const segs = it.tabSegs || []; if (!segs.length) return;
+    const LEN = T.len, GAP = T.gap ?? 15, D = T.depth, END = T.end ?? 2;
+    const kk = (p) => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)}`;
+    const stop = new Set(); for (const [a, b] of it.score) { stop.add(kk(a)); stop.add(kk(b)); }
+    for (const sg of segs) { const dx = sg.b[0] - sg.a[0], dy = sg.b[1] - sg.a[1], l = Math.hypot(dx, dy) || 1; let n = [-dy / l, dx / l];
+        const mx = (sg.a[0] + sg.b[0]) / 2, my = (sg.a[1] + sg.b[1]) / 2; if (n[0] * (sg.ref[0] - mx) + n[1] * (sg.ref[1] - my) > 0) n = [-n[0], -n[1]]; sg.n = n; }
+    const adj = new Map(); segs.forEach((sg, i) => { for (const p of [sg.a, sg.b]) { const k = kk(p); if (!adj.has(k)) adj.set(k, []); adj.get(k).push(i); } });
+    const used = new Array(segs.length).fill(false);
+    const runs = [];
+    const walk = (start) => { // returns {pts, ns} from a start segment, extended both ways
+        used[start] = true; let pts = [segs[start].a, segs[start].b], ns = [segs[start].n];
+        for (const dir of [1, -1]) {
+            for (let g = 0; g < 100000; g++) { const end = dir > 0 ? pts[pts.length - 1] : pts[0]; const ke = kk(end);
+                const nx = (adj.get(ke) || []).filter(j => !used[j]); if (nx.length !== 1) break; const sg = segs[nx[0]]; used[nx[0]] = true;
+                const other = kk(sg.a) === ke ? sg.b : sg.a;
+                if (dir > 0) { pts.push(other); ns.push(sg.n); } else { pts.unshift(other); ns.unshift(sg.n); } }
+        }
+        return { pts, ns };
+    };
+    for (let i = 0; i < segs.length; i++) if (!used[i]) {
+        // start from a chain end if there is one
+        let s0 = i; { const ends = segs.map((_, j) => j).filter(j => !used[j] && [segs[j].a, segs[j].b].some(p => (adj.get(kk(p)) || []).length === 1)); if (ends.length) s0 = ends[0]; }
+        const ch = walk(s0);
+        // split at fold-line ends and sharp corners
+        let cur = { pts: [ch.pts[0]], ns: [] };
+        for (let j = 0; j < ch.ns.length; j++) {
+            cur.pts.push(ch.pts[j + 1]); cur.ns.push(ch.ns[j]);
+            const last = j === ch.ns.length - 1;
+            const brk = !last && (stop.has(kk(ch.pts[j + 1])) || (ch.ns[j][0] * ch.ns[j + 1][0] + ch.ns[j][1] * ch.ns[j + 1][1]) < Math.cos(30 * Math.PI / 180));
+            if (brk || last) { runs.push(cur); cur = { pts: [ch.pts[j + 1]], ns: [] }; }
+        }
+    }
+    it.tabCut = it.tabCut || []; it.tabFold = it.tabFold || [];
+    for (const r of runs) {
+        const P = r.pts, N = r.ns, cum = [0]; for (let j = 0; j < N.length; j++) cum.push(cum[j] + Math.hypot(P[j + 1][0] - P[j][0], P[j + 1][1] - P[j][1]));
+        const Lc = cum[cum.length - 1];
+        const at = (s) => { let j = 0; while (j < N.length - 1 && cum[j + 1] < s) j++; const t = (s - cum[j]) / Math.max(1e-9, cum[j + 1] - cum[j]);
+            return { p: [P[j][0] + (P[j + 1][0] - P[j][0]) * t, P[j][1] + (P[j + 1][1] - P[j][1]) * t], j }; };
+        const vn = (j) => { const a = N[j - 1], b = N[j]; const x = a[0] + b[0], y = a[1] + b[1], l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+        const path = (sA, sB) => { const A = at(sA), B = at(sB); const out = [{ p: A.p, n: N[A.j] }]; for (let j = A.j + 1; j <= B.j; j++) out.push({ p: P[j], n: vn(j) }); out.push({ p: B.p, n: N[B.j] }); return out; };
+        const avail = Lc - 2 * END;
+        const iv = [];
+        if (avail >= Math.max(6, D * 1.2)) {
+            if (avail <= LEN + GAP) { const l = Math.min(LEN, avail); iv.push([(Lc - l) / 2, (Lc + l) / 2]); }
+            else { const n = Math.max(1, Math.floor((avail + GAP) / (LEN + GAP))); const g = n > 1 ? (avail - n * LEN) / (n - 1) : 0; const s0 = n > 1 ? END : (Lc - LEN) / 2;
+                for (let k = 0; k < n; k++) iv.push([s0 + k * (LEN + g), s0 + k * (LEN + g) + LEN]); }
+        }
+        let s = 0;
+        const cutTo = (sB) => { if (sB - s > 1e-6) { const pp = path(s, sB); for (let j = 0; j < pp.length - 1; j++) it.cut.push([pp[j].p, pp[j + 1].p]); } };
+        for (const [a, b] of iv) {
+            cutTo(a);
+            const base = path(a, b).map(x => x.p);
+            const ins = Math.min(D * 0.7, (b - a) * 0.3);
+            const outer = path(a + ins, b - ins).map(x => [x.p[0] + x.n[0] * D, x.p[1] + x.n[1] * D]);
+            it.tabFold.push(base);
+            it.tabCut.push([base[0], ...outer, base[base.length - 1]]);
+            it.pts.push(...outer);
+            s = b;
+        }
+        cutTo(Lc);
+    }
+    delete it.tabSegs;
+}
+
+// ============================================================
+//  LABELS INSIDE THE PIECE (Claude 11/29): piece names AND seam letters. Each label box (single-stroke width,
+//  + 1 mm margin) must lie fully inside its piece, must not overlap another label of the piece and (if at all
+//  possible) must not cross a fold line. Seam letters stay as close as possible to their edge spot (ring
+//  search around it, horizontal or along the piece); names go near the piece middle, along the long axis.
+//  Shrinks the text if nothing fits. Works in sheet coordinates (after packing).
+//  Sets t.placed = { p (sheet mm, without the sheet x offset), size, rot (deg) }.
+// ============================================================
+function fitLabelInside(t, it, map) {
+    const polys = (it.region || []).map(poly => poly.map(map)); if (!polys.length) return;
+    const folds = it.score.map(([a, b]) => [map(a), map(b)]);
+    const boxes = it._labelBoxes || (it._labelBoxes = []);
+    const all = polys.flat(); let cx = 0, cy = 0; all.forEach(p => { cx += p[0]; cy += p[1]; }); cx /= all.length; cy /= all.length;
+    let sxx = 0, syy = 0, sxy = 0; all.forEach(p => { const dx = p[0] - cx, dy = p[1] - cy; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; });
+    const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy); // long axis
+    const distSeg = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1e-12; let u = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2; u = Math.max(0, Math.min(1, u)); return Math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dy); };
+    const inPoly = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j];
+        if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+    const onPolyEdge = (pt, poly) => poly.some((a, i) => distSeg(pt, a, poly[(i + 1) % poly.length]) < 0.05);
+    const inside = (pt) => polys.some(poly => inPoly(pt, poly) || (polys.length > 1 && onPolyEdge(pt, poly)));
+    const segX = (p1, p2, p3, p4) => { const d = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        return d(p1, p2, p3) * d(p1, p2, p4) < 0 && d(p3, p4, p1) * d(p3, p4, p2) < 0; };
+    // outline edges of the piece (edges used once by the region polygons): the label box must not cross any
+    // (catches thin slits, e.g. the gap of a 3-face / fan cap, that point probes miss)
+    const bnd = []; { const kq = (p) => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)}`, cnt = new Map();
+        for (const poly of polys) poly.forEach((a, i) => { const b = poly[(i + 1) % poly.length]; const A = kq(a), B = kq(b); if (A === B) return; const k = A < B ? `${A}|${B}` : `${B}|${A}`; const e = cnt.get(k); if (e) e.n++; else cnt.set(k, { n: 1, a, b }); });
+        for (const e of cnt.values()) if (e.n === 1) bnd.push([e.a, e.b]); }
+    const boxHit = (A, B) => A.some(p => inPoly(p, B)) || B.some(p => inPoly(p, A)) || A.some((p, i) => B.some((q, j) => segX(p, A[(i + 1) % 4], q, B[(j + 1) % 4])));
+    const seam = t.kind === 'seam';
+    let cand;
+    if (seam) { const a0 = map(t.p); cand = [a0];
+        for (let r = 1; r <= 25; r += 1) for (let k = 0; k < 16; k++) { const th = k * Math.PI / 8; cand.push([a0[0] + r * Math.cos(th), a0[1] + r * Math.sin(th)]); } }
+    else { const cents = polys.map(poly => { let x = 0, y = 0; poly.forEach(p => { x += p[0]; y += p[1]; }); return [x / poly.length, y / poly.length]; });
+        cand = [[cx, cy], ...cents]; for (let i = 0; i + 1 < cents.length; i++) cand.push([(cents[i][0] + cents[i + 1][0]) / 2, (cents[i][1] + cents[i + 1][1]) / 2]);
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; all.forEach(p => { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); });
+        for (let i = 1; i < 16; i++) for (let j = 1; j < 16; j++) cand.push([x0 + (x1 - x0) * i / 16, y0 + (y1 - y0) * j / 16]);
+        cand.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy)); }
+    const angs = seam ? [0, ang, ang + Math.PI / 2] : [ang, ang + Math.PI / 2, ang + Math.PI / 4, ang - Math.PI / 4];
+    const n = [...String(t.s)].length;
+    const sizes = [1, 0.85, 0.7, 0.55, 0.45, 0.35].map(f => t.size * f);
+    for (const strict of [true, false]) for (const size of sizes) for (const p of cand) for (const a0 of angs) {
+        let rot = a0; while (rot > Math.PI / 2) rot -= Math.PI; while (rot <= -Math.PI / 2) rot += Math.PI;
+        const capH = 0.75 * size, hw = (n * capH) / 2 + 1, hh = capH / 2 + 1; const c = Math.cos(rot), s = Math.sin(rot);
+        const box = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([u, v]) => [p[0] + u * c - v * s, p[1] + u * s + v * c]);
+        const probe = box.concat([[p[0], p[1]]], box.map((q, i) => { const r = box[(i + 1) % 4]; return [(q[0] + r[0]) / 2, (q[1] + r[1]) / 2]; }));
+        if (!probe.every(inside)) continue;
+        if (bnd.some(([e0, e1]) => box.some((q, i) => segX(q, box[(i + 1) % 4], e0, e1)) || segX(box[0], box[2], e0, e1) || segX(box[1], box[3], e0, e1))) continue;
+        if (boxes.some(B => boxHit(box, B))) continue;
+        if (strict && folds.some(([f0, f1]) => box.some((q, i) => segX(q, box[(i + 1) % 4], f0, f1)))) continue;
+        t.placed = { p, size: Math.round(size * 100) / 100, rot: rot * 180 / Math.PI };
+        boxes.push(box);
+        return;
+    }
+}
+
 function buildPackedLaserSVG(unrolledJson, options, minFoldDeg, showLabels) {
     const S = 1000; // m -> mm, y flipped like the old layout
     const P = (p) => [p[0] * S, -p[1] * S];
     const ptKey = (p) => `${Math.round(p[0] * 1e5)},${Math.round(p[1] * 1e5)}`;
     const items = []; let skipped = 0;
     const pieceItems = [];
+    const TAB = options.tabs || (options.sheet && options.sheet.tabs) || null; // Claude 11/29 tape tabs {len, gap, depth} mm
+    const tabsOn = !!(TAB && TAB.depth > 0 && TAB.len > 0);
+    // Claude 11/30: engraved text sizes (mm, SVG font-size; letter height = 0.75 x). Still shrinks to fit a piece (down to 35%).
+    const TX = Object.assign({ name: 4.5, seam: 4, cap: 3 }, options.text || (options.sheet && options.sheet.text) || {});
     for (const bar of (unrolledJson.bars || [])) {
         const qs = bar.quads2D || [];
         const cnt = new Map();
@@ -1614,14 +1757,19 @@ function buildPackedLaserSVG(unrolledJson, options, minFoldDeg, showLabels) {
                     it.pts.push(P(a));
                     if (done.has(k)) continue; done.add(k);
                     const n = cnt.get(k);
-                    if (n === 1) { it.cut.push([P(a), P(b)]); continue; }
+                    if (n === 1) {
+                        if (tabsOn && bar.tabEdges && bar.tabEdges.has(k)) { const qc = [(q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4];
+                            (it.tabSegs || (it.tabSegs = [])).push({ a: P(a), b: P(b), ref: P(qc) }); continue; }
+                        it.cut.push([P(a), P(b)]); continue; }
                     const deg = bar.foldDeg ? bar.foldDeg[k] : undefined;
                     if (deg !== undefined && deg < minFoldDeg) { skipped++; continue; }
                     it.score.push([P(a), P(b)]);
                 }
             }
             if (!it.pts.length) continue;
-            if (showLabels && pc.label && pc.bbox2D) it.texts.push({ p: P([(pc.bbox2D[0] + pc.bbox2D[2]) / 2, (pc.bbox2D[1] + pc.bbox2D[3]) / 2]), s: pc.label, size: 4, kind: 'name' });
+            if (tabsOn) addTapeTabs(it, TAB);
+            it.region = it.quads.map(q => q.map(P));
+            if (showLabels && pc.label && pc.bbox2D) it.texts.push({ p: P([(pc.bbox2D[0] + pc.bbox2D[2]) / 2, (pc.bbox2D[1] + pc.bbox2D[3]) / 2]), s: pc.label, size: TX.name, kind: 'name', fit: true });
             items.push(it); pieceItems.push(it);
         }
     }
@@ -1631,7 +1779,7 @@ function buildPackedLaserSVG(unrolledJson, options, minFoldDeg, showLabels) {
         const pt = [sl.x, sl.y];
         let host = pieceItems.find(it => it.quads.some(q => inQuad(pt, q)));
         if (!host) { let bd = Infinity; const pm = P(pt); for (const it of pieceItems) for (const p of it.pts) { const d = Math.hypot(p[0] - pm[0], p[1] - pm[1]); if (d < bd) { bd = d; host = it; } } }
-        if (host) host.texts.push({ p: P(pt), s: sl.text, size: 3.5, kind: 'seam' });
+        if (host) host.texts.push({ p: P(pt), s: sl.text, size: TX.seam, kind: 'seam', fit: true });
     }
     // caps
     const caps = options.caps === false ? [] : (unrolledJson.endCaps || []);
@@ -1640,18 +1788,30 @@ function buildPackedLaserSVG(unrolledJson, options, minFoldDeg, showLabels) {
             label: cap.capKind === 'L' ? `${cap.label} L-fold` : cap.capKind === 'P' ? `${cap.label} 3-face` : `${cap.label}${cap.fanPieces.length > 1 ? ` ${k + 1}/${cap.fanPieces.length}` : ''} bent${cap.nonPlanarMM}mm` }))
             : [{ k: 0, poly: cap.poly2D, folds: [], label: cap.label }];
         for (const pt of parts) {
-            const it = { cell: cap.cellKey || 'all', name: pt.label, cut: [], score: [], polys: [pt.poly.map(P)], texts: [], pts: pt.poly.map(P) };
+            const it = { cell: cap.cellKey || 'all', name: pt.label, cut: [], score: [], polys: [pt.poly.map(P)], texts: [], pts: pt.poly.map(P), region: [pt.poly.map(P)] };
+            // Claude 11/29: short engraved cap name (the long one stays the object name): C<no> cell-B<bars> + kind
+            { const nP = (cap.fanPieces || []).length; const kind = cap.capKind === 'L' ? ' L-fold' : cap.capKind === 'P' ? ' 3-face' : cap.fan ? `${nP > 1 ? ` ${pt.k + 1}/${nP}` : ''} bent` : '';
+              pt.short = `C${cap.capNo || '?'} ${cap.cellKey ? cap.cellKey + '-' : ''}B${(cap.bars || [cap.barEdge]).join('+B')}${kind}`; }
             for (const f of (pt.folds || [])) { if (f.deg < minFoldDeg) { skipped++; continue; } it.score.push([P(f.a), P(f.b)]); }
-            if (showLabels) { let ax = 0, ay = 0; it.pts.forEach(p => { ax += p[0]; ay += p[1]; }); it.texts.push({ p: [ax / it.pts.length, ay / it.pts.length], s: pt.label, size: 3, kind: 'name' });
-                for (const sm of (cap.seams || [])) if (sm.k === pt.k) it.texts.push({ p: P(sm.p), s: sm.text, size: 3.5, kind: 'seam' }); }
+            if (tabsOn) { // Claude 11/29: cap edges glued to strips get the tab (strip side has none); polygon -> segments
+                const kk = (p) => `${Math.round(p[0] * 1e5)},${Math.round(p[1] * 1e5)}`;
+                const glued = new Set(); for (const e of (cap.edge2D || [])) if (e && e.k === pt.k) { const a = kk(e.a), b = kk(e.b); glued.add(a < b ? `${a}|${b}` : `${b}|${a}`); }
+                let ax = 0, ay = 0; pt.poly.forEach(p => { ax += p[0]; ay += p[1]; }); const ref = P([ax / pt.poly.length, ay / pt.poly.length]);
+                it.polys = []; it.tabSegs = [];
+                for (let i = 0; i < pt.poly.length; i++) { const a = pt.poly[i], b = pt.poly[(i + 1) % pt.poly.length]; const A = kk(a), B = kk(b); const key = A < B ? `${A}|${B}` : `${B}|${A}`;
+                    if (glued.has(key)) it.tabSegs.push({ a: P(a), b: P(b), ref }); else it.cut.push([P(a), P(b)]); }
+                addTapeTabs(it, TAB);
+            }
+            if (showLabels) { let ax = 0, ay = 0; it.pts.forEach(p => { ax += p[0]; ay += p[1]; }); it.texts.push({ p: [ax / it.pts.length, ay / it.pts.length], s: pt.short || pt.label, size: TX.cap, kind: 'name', fit: true });
+                for (const sm of (cap.seams || [])) if (sm.k === pt.k) it.texts.push({ p: P(sm.p), s: sm.text, size: TX.seam, kind: 'seam', fit: true }); }
             items.push(it);
         }
     }
     const sh = options.sheet;
     const { sheets, oversize } = packLaserItemsMM(items, { w: sh.w, h: sh.h, margin: sh.margin ?? 10, gap: sh.gap ?? 5 });
-    if (options.out) { options.out.sheets = sheets.length; options.out.oversize = oversize; }
+    if (options.out) { options.out.sheets = sheets.length; options.out.oversize = oversize; options.out.tabs = items.reduce((n, it) => n + (it.tabCut ? it.tabCut.length : 0), 0); }
     // sheets side by side
-    const SP = 20; let ox = 0; const cut = [], score = [], text = [], seamText = [], frames = [];
+    const SP = 20; let ox = 0; const cut = [], score = [], text = [], seamText = [], frames = [], tabCut = [], tabFold = [];
     const f3 = (v) => v.toFixed(3);
     let Hmax = 0;
     for (const s of sheets) {
@@ -1660,6 +1820,7 @@ function buildPackedLaserSVG(unrolledJson, options, minFoldDeg, showLabels) {
         if (options.geom) (options.geom.sheets || (options.geom.sheets = [])).push({ cell: s.cell, index: s.index, count: s.count, x: ox, w: s.w, h: s.h, oversize: !!s.oversize });
         for (const pl of s.items) {
             const m = (p) => { const q = pl.map(p); return [ox + q[0], q[1]]; };
+            for (const kind of ['seam', 'name']) for (const t of pl.it.texts) if (t.fit && !t.placed && (t.kind === kind)) fitLabelInside(t, pl.it, (p) => pl.map(p)); // seam letters first (near their edge), then the name
             if (options.geom) { // Claude 11/27: same geometry for the Rhino .3dm export (mm, y down); cut lines chained into polylines
                 const G = options.geom, cell = s.cell, name = pl.it.name || cell;
                 const segs = pl.it.cut.map(([a, b]) => [m(a), m(b)]);
@@ -1674,12 +1835,17 @@ function buildPackedLaserSVG(unrolledJson, options, minFoldDeg, showLabels) {
                     (G.cut || (G.cut = [])).push({ cell, name, pts: line }); }
                 for (const poly of pl.it.polys) { const q = poly.map(m); q.push(q[0]); (G.cut || (G.cut = [])).push({ cell, name, pts: q }); }
                 for (const [a, b] of pl.it.score) (G.score || (G.score = [])).push({ cell, name, pts: [m(a), m(b)] });
-                for (const t of pl.it.texts) (G.text || (G.text = [])).push({ cell, s: t.s, p: m(t.p), size: t.size, kind: t.kind || 'name' });
+                for (const ln of (pl.it.tabCut || [])) (G.tabCut || (G.tabCut = [])).push({ cell, name, pts: ln.map(m) });
+                for (const ln of (pl.it.tabFold || [])) (G.tabFold || (G.tabFold = [])).push({ cell, name, pts: ln.map(m) });
+                for (const t of pl.it.texts) (G.text || (G.text = [])).push({ cell, s: t.s, p: t.placed ? [ox + t.placed.p[0], t.placed.p[1]] : m(t.p), size: t.placed ? t.placed.size : t.size, rot: t.placed ? t.placed.rot : 0, fitted: t.fit ? !!t.placed : undefined, kind: t.kind || 'name' });
             }
             for (const [a, b] of pl.it.cut) { const A = m(a), B = m(b); cut.push(`    <line x1="${f3(A[0])}" y1="${f3(A[1])}" x2="${f3(B[0])}" y2="${f3(B[1])}"/>`); }
             for (const poly of pl.it.polys) cut.push(`    <polygon points="${poly.map(p => { const q = m(p); return `${f3(q[0])},${f3(q[1])}`; }).join(' ')}"/>`);
+            for (const ln of (pl.it.tabCut || [])) tabCut.push(`    <polyline points="${ln.map(p => { const q = m(p); return `${f3(q[0])},${f3(q[1])}`; }).join(' ')}"/>`);
+            for (const ln of (pl.it.tabFold || [])) tabFold.push(`    <polyline points="${ln.map(p => { const q = m(p); return `${f3(q[0])},${f3(q[1])}`; }).join(' ')}"/>`);
             for (const [a, b] of pl.it.score) { const A = m(a), B = m(b); score.push(`    <line x1="${f3(A[0])}" y1="${f3(A[1])}" x2="${f3(B[0])}" y2="${f3(B[1])}"/>`); }
-            for (const t of pl.it.texts) { const q = m(t.p); (t.kind === 'seam' ? seamText : text).push(`    <text x="${f3(q[0])}" y="${f3(q[1])}" font-size="${t.size}" text-anchor="middle" dominant-baseline="middle">${t.s}</text>`); }
+            for (const t of pl.it.texts) { const q = t.placed ? [ox + t.placed.p[0], t.placed.p[1]] : m(t.p), sz = t.placed ? t.placed.size : t.size, rt = t.placed && t.placed.rot ? ` transform="rotate(${f3(t.placed.rot)} ${f3(q[0])} ${f3(q[1])})"` : '';
+                (t.kind === 'seam' ? seamText : text).push(`    <text x="${f3(q[0])}" y="${f3(q[1])}" font-size="${sz}" text-anchor="middle" dominant-baseline="middle"${rt}>${t.s}</text>`); }
         }
         ox += s.w + SP; Hmax = Math.max(Hmax, s.h);
     }
@@ -1693,6 +1859,9 @@ function buildPackedLaserSVG(unrolledJson, options, minFoldDeg, showLabels) {
     L.push(`  <g id="SHEETS" fill="none" stroke="#999999" stroke-width="0.1">`); L.push(...frames); L.push(`  </g>`);
     L.push(`  <g id="CUT" fill="none" stroke="#FF0000" stroke-width="0.1">`); L.push(...cut); L.push(`  </g>`);
     L.push(`  <g id="SCORE" fill="none" stroke="#0000FF" stroke-width="0.1">`); L.push(...score); L.push(`  </g>`);
+    if (tabCut.length) { L.push(`  <!-- TAPE TABS ${TAB.len}mm long, ${TAB.gap}mm apart, ${TAB.depth}mm deep: TAB_CUT = cut (magenta), TAB_FOLD = score/fold (cyan) -->`);
+        L.push(`  <g id="TAB_CUT" fill="none" stroke="#FF00FF" stroke-width="0.1">`); L.push(...tabCut); L.push(`  </g>`);
+        L.push(`  <g id="TAB_FOLD" fill="none" stroke="#00FFFF" stroke-width="0.1">`); L.push(...tabFold); L.push(`  </g>`); }
     L.push(`  <g id="ENGRAVE_NAME" fill="#000000" stroke="none" font-family="Arial, sans-serif">`); L.push(...text); L.push(`  </g>`);
     L.push(`  <g id="ENGRAVE_SEAM" fill="#00A000" stroke="none" font-family="Arial, sans-serif">`); L.push(...seamText); L.push(`  </g>`);
     L.push(`</svg>`);

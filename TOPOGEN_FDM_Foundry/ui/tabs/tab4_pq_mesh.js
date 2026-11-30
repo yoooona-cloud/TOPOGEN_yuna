@@ -176,6 +176,17 @@ export function mountTab4PqMesh() {
                         <span>margin</span><input type="number" id="num-laser-margin" value="10" min="0" step="1" class="w-8 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
                         <span>gap</span><input type="number" id="num-laser-gap" value="5" min="0" step="1" class="w-8 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
                     </div>
+                    <div class="flex items-center flex-wrap gap-1 text-[8.5px] text-gray-300 pt-0.5" title="Tape tabs (Claude 11/29): short flaps on ONE side of every glued edge (caps get the tab, strips not, on cap edges). Split at every blue fold line so tabs fold with the piece. Magenta = cut, cyan = fold. Needs a Sheet size (not Free).">
+                        <label class="flex items-center space-x-1 cursor-pointer"><input type="checkbox" id="chk-laser-tabs" class="accent-pink-500 rounded"><span>Tape tabs</span></label>
+                        <span>len</span><input type="number" id="num-tab-len" value="20" min="3" step="1" title="tab length along the edge, mm" class="w-8 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
+                        <span>space</span><input type="number" id="num-tab-gap" value="15" min="0" step="1" title="min. empty space between tabs, mm" class="w-8 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
+                        <span>depth</span><input type="number" id="num-tab-depth" value="8" min="2" step="1" title="how far the tab sticks out, mm" class="w-8 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
+                    </div>
+                    <div class="flex items-center flex-wrap gap-1 text-[8.5px] text-gray-300 pt-0.5" title="Engraved text size in mm (font size; letter height = 0.75 x). Labels still shrink to fit small pieces (Claude 11/30)">
+                        <span>Text mm: name</span><input type="number" id="num-txt-name" value="4.5" min="1" step="0.5" class="w-9 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
+                        <span>seam</span><input type="number" id="num-txt-seam" value="4" min="1" step="0.5" class="w-9 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
+                        <span>cap</span><input type="number" id="num-txt-cap" value="3" min="1" step="0.5" class="w-9 bg-gray-900 border border-gray-700 rounded text-[8.5px] text-gray-200 px-0.5">
+                    </div>
                     <div class="flex items-center justify-between pt-0.5">
                         <span id="unroll-cell-status" class="text-[8px] font-mono text-gray-400 truncate">All cells selected</span>
                         <div class="flex space-x-1"><button id="btn-pq-export-laser-svg" class="cad-btn text-[8.5px] py-0.5 px-2" style="color:#f87171;border-color:#f87171" title="Laser file only: red cut, blue score, black engrave, end caps">Laser .SVG</button><button id="btn-pq-export-laser-3dm" class="cad-btn text-[8.5px] py-0.5 px-2" style="color:#fbbf24;border-color:#fbbf24" title="Same laser layout as a Rhino file (mm), layers CUT / SCORE / PIECE_NAME / SEAM_LABEL / SHEET, one group per module">Laser .3DM</button><button id="btn-pq-export-unrolled-svg" class="cad-btn text-[8.5px] py-0.5 px-2" title="Export 2D unrolled PQ strip patterns for selected cells (.svg + .unrolled.json)">Unroll .SVG</button></div>
@@ -1018,7 +1029,10 @@ export function readLaserSheetOptions() {
     const sel = $('sel-laser-sheet'); if (!sel || sel.value === 'free') return null;
     const num = (id, d) => { const e = $(id); const v = e ? parseFloat(e.value) : NaN; return Number.isFinite(v) ? v : d; };
     let w, h; if (sel.value === 'custom') { w = num('num-laser-sw', 600); h = num('num-laser-sh', 400); } else { [w, h] = sel.value.split('x').map(Number); }
-    return { w, h, margin: num('num-laser-margin', 10), gap: num('num-laser-gap', 5) };
+    const tb = $('chk-laser-tabs'); // Claude 11/29: tape tabs ride along with the sheet options (Laser .SVG / .3DM / Module View)
+    const tabs = (tb && tb.checked) ? { len: num('num-tab-len', 20), gap: num('num-tab-gap', 15), depth: num('num-tab-depth', 8) } : null;
+    const text = { name: num('num-txt-name', 4.5), seam: num('num-txt-seam', 4), cap: num('num-txt-cap', 3) }; // Claude 11/30
+    return { w, h, margin: num('num-laser-margin', 10), gap: num('num-laser-gap', 5), tabs, text };
 }
 
 export function highlightSelectedCells3D() {
@@ -1237,7 +1251,8 @@ export function initTab4PqMesh() {
             console.log('[laser closure]', cl);
             const shTxt = out.sheets ? ` · ${out.sheets} sheets` : '';
             const ovTxt = (out.oversize && out.oversize.length) ? ` · ⚠ ${out.oversize.length} piece(s) bigger than sheet` : '';
-            say(`Laser saved${shTxt}${ovTxt} · ${(unrolledJson.endCaps || []).length} caps · ${cellTxt}`, ovTxt ? '#fbbf24' : (cl.closed ? '#4ade80' : '#fbbf24'));
+            const tbTxt = out.tabs ? ` · ${out.tabs} tabs` : '';
+            say(`Laser saved${shTxt}${tbTxt}${ovTxt} · ${(unrolledJson.endCaps || []).length} caps · ${cellTxt}`, ovTxt ? '#fbbf24' : (cl.closed ? '#4ade80' : '#fbbf24'));
         } catch (err) {
             console.error('Laser SVG failed', err);
             say(`Laser error: ${err && err.message ? err.message : err}`, '#f87171');
@@ -1265,13 +1280,14 @@ export function initTab4PqMesh() {
             });
             const minEl = $('num-laser-min-fold'), lblEl = $('chk-laser-labels');
             const m = minEl ? parseFloat(minEl.value) : 5;
-            const sheet = readLaserSheetOptions() || { w: 420, h: 297, margin: 10, gap: 5 };
+            const sheet = readLaserSheetOptions() || { w: 420, h: 297, margin: 10, gap: 5, tabs: ($('chk-laser-tabs') && $('chk-laser-tabs').checked) ? { len: 20, gap: 15, depth: 8 } : null, text: { name: 4.5, seam: 4, cap: 3 } };
             const geom = {}, out = {};
             UP.buildUnrolledPatternsLaserSVG(unrolledJson, { minFoldDeg: Number.isFinite(m) ? m : 5, labels: lblEl ? lblEl.checked : true, sheet, out, geom });
             const doc = new rhino.File3dm();
             try { doc.settings().modelUnitSystem = rhino.UnitSystem.Millimeters; } catch (e) { }
             const layer = (name, r, g, b) => { const idx = doc.layers().count; const L = new rhino.Layer(); L.name = name; L.color = { r, g, b, a: 255 }; doc.layers().add(L); L.delete(); return idx; };
             const LC = layer('CUT', 255, 0, 0), LS = layer('SCORE', 0, 0, 255), LN = layer('PIECE_NAME', 0, 0, 0), LSE = layer('SEAM_LABEL', 0, 160, 0), LH = layer('SHEET', 150, 150, 150);
+            const hasTabs = (geom.tabCut || []).length > 0; const LTC = hasTabs ? layer('TAB_CUT', 255, 0, 255) : -1, LTF = hasTabs ? layer('TAB_FOLD', 0, 200, 255) : -1;
             const groupOf = new Map(); const OT = doc.objects();
             const grp = (cell) => { if (!groupOf.has(cell)) { const g = new rhino.Group(); g.name = `module ${cell}`; doc.groups().add(g); g.delete(); groupOf.set(cell, doc.groups().count - 1); } return groupOf.get(cell); };
             const add = (geo, li, cell, name) => { const a = new rhino.ObjectAttributes(); a.layerIndex = li; a.name = name || `module ${cell}`; try { a.addToGroup(grp(cell)); } catch (e) { } OT.add(geo, a); a.delete(); geo.delete(); };
@@ -1279,8 +1295,11 @@ export function initTab4PqMesh() {
             const poly = (pts) => { const pl = new rhino.Polyline(); pts.forEach(p => { const q = P(p); pl.add(q[0], q[1], q[2]); }); const c = pl.toPolylineCurve(); pl.delete(); return c; };
             for (const c of (geom.cut || [])) add(poly(c.pts), LC, c.cell, c.name);
             for (const c of (geom.score || [])) add(new rhino.LineCurve(P(c.pts[0]), P(c.pts[1])), LS, c.cell, c.name);
+            for (const c of (geom.tabCut || [])) add(poly(c.pts), LTC, c.cell, `${c.name} tab`);
+            for (const c of (geom.tabFold || [])) add(poly(c.pts), LTF, c.cell, `${c.name} tab fold`);
             // engrave text as single-stroke lines (not TextDots): piece names / cap labels -> PIECE_NAME, seam letters -> SEAM_LABEL
-            for (const t of (geom.text || [])) for (const ln of UP.strokeTextLines(t.s, t.p[0], t.p[1], t.size)) add(poly(ln), t.kind === 'seam' ? LSE : LN, t.cell, t.s);
+            for (const t of (geom.text || [])) { const r = (t.rot || 0) * Math.PI / 180, rc = Math.cos(r), rs = Math.sin(r); // Claude 11/29: rotated piece names (fit inside the piece)
+                for (const ln of UP.strokeTextLines(t.s, t.p[0], t.p[1], t.size)) add(poly(r ? ln.map(([x, y]) => [t.p[0] + (x - t.p[0]) * rc - (y - t.p[1]) * rs, t.p[1] + (x - t.p[0]) * rs + (y - t.p[1]) * rc]) : ln), t.kind === 'seam' ? LSE : LN, t.cell, t.s); }
             for (const s of (geom.sheets || [])) {
                 add(poly([[s.x, 0], [s.x + s.w, 0], [s.x + s.w, s.h], [s.x, s.h], [s.x, 0]]), LH, s.cell, `module ${s.cell} sheet ${s.index}/${s.count}`);
                 const lab = `module ${s.cell} · sheet ${s.index}/${s.count}${s.oversize ? ' OVERSIZE' : ''}`;
@@ -1289,7 +1308,7 @@ export function initTab4PqMesh() {
             const bytes = doc.toByteArray(); doc.delete();
             downloadBlob(new Blob([bytes], { type: 'application/octet-stream' }), `${baseName}.laser.3dm`);
             const ovTxt = (out.oversize && out.oversize.length) ? ` · ⚠ ${out.oversize.length} piece(s) bigger than sheet` : '';
-            say(`Laser 3DM saved · ${out.sheets || 0} sheets · ${(geom.cut || []).length} cut curves · layers CUT/SCORE/PIECE_NAME/SEAM_LABEL/SHEET${ovTxt}`, ovTxt ? '#fbbf24' : '#4ade80');
+            say(`Laser 3DM saved · ${out.sheets || 0} sheets · ${(geom.cut || []).length} cut curves${hasTabs ? ` · ${geom.tabCut.length} tabs (TAB_CUT/TAB_FOLD)` : ''} · layers CUT/SCORE/PIECE_NAME/SEAM_LABEL/SHEET${ovTxt}`, ovTxt ? '#fbbf24' : '#4ade80');
         } catch (err) {
             console.error('Laser 3DM failed', err);
             say(`Laser 3DM error: ${err && err.message ? err.message : err}`, '#f87171');
